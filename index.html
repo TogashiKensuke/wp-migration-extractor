@@ -1,0 +1,1963 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!-- 外部スクリプト・外部リソースを一切読み込まないことを CSP で固定する。通信は connect-src（対象サイトの REST）だけ。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src http: https:; img-src data:; form-action 'none'; base-uri 'none'">
+<title>WP移行エクストラクター</title>
+<style>
+  :root {
+    --color-text: #1d2327;
+    --color-muted: #50575e;
+    --color-bg: #f6f7f7;
+    --color-surface: #ffffff;
+    --color-border: #dcdcde;
+    --color-accent: #2271b1;
+    --color-accent-dark: #135e96;
+    --color-on-accent: #ffffff;
+    --color-warn-bg: #fcf9e8;
+    --color-warn-border: #dba617;
+    --color-error: #d63638;
+    --color-error-bg: #fcf0f1;
+    --color-ok: #00a32a;
+    --space-1: 4px;
+    --space-2: 8px;
+    --space-3: 16px;
+    --space-4: 24px;
+    --radius: 6px;
+    --font-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", Meiryo, sans-serif;
+    color: var(--color-text);
+    background: var(--color-bg);
+    line-height: 1.7;
+  }
+  header, main, footer { max-width: 880px; margin: 0 auto; padding: 0 var(--space-3); }
+  header { padding-top: var(--space-4); }
+  .header-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
+  h1 { margin: 0; font-size: 1.6rem; }
+  h2 { font-size: 1.1rem; margin: 0 0 var(--space-2); }
+  .lead { margin: var(--space-1) 0 var(--space-3); color: var(--color-muted); }
+  .panel {
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+    padding: var(--space-3);
+    margin-bottom: var(--space-3);
+  }
+  .notice { background: var(--color-warn-bg); border-color: var(--color-warn-border); }
+  .notice ul { margin: 0; padding-left: 1.2em; }
+  .error { background: var(--color-error-bg); border-color: var(--color-error); }
+  .error ul { margin: var(--space-2) 0 0; padding-left: 1.2em; }
+  .field { margin-bottom: var(--space-3); }
+  .field-label { display: block; font-weight: 600; margin-bottom: var(--space-1); }
+  fieldset { border: 0; padding: 0; margin: 0 0 var(--space-3); }
+  legend { font-weight: 600; padding: 0; margin-bottom: var(--space-1); }
+  .choice { display: inline-flex; align-items: center; gap: var(--space-1); margin-right: var(--space-3); }
+  .hint { font-size: 0.875rem; color: var(--color-muted); margin: var(--space-1) 0 0; }
+  .section-gap { margin-top: var(--space-3); }
+  input[type="url"] {
+    width: 100%;
+    padding: var(--space-2);
+    font-size: 1rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius);
+  }
+  button {
+    font: inherit;
+    padding: var(--space-1) var(--space-3);
+    border-radius: var(--radius);
+    border: 1px solid var(--color-accent);
+    background: var(--color-surface);
+    color: var(--color-accent);
+    cursor: pointer;
+  }
+  button.primary { background: var(--color-accent); color: var(--color-on-accent); }
+  button.primary:hover { background: var(--color-accent-dark); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.925rem; }
+  th, td { text-align: left; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--color-border); vertical-align: top; }
+  th { white-space: nowrap; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .col-progress { width: 30%; }
+  progress { width: 100%; height: 0.8em; }
+  .status-done { color: var(--color-ok); font-weight: 600; }
+  .status-error { color: var(--color-error); font-weight: 600; }
+  .note { font-size: 0.85rem; color: var(--color-muted); }
+  .file-name { font-family: var(--font-mono); }
+  .is-hidden { display: none; }
+  #selftest-output { font-family: var(--font-mono); font-size: 0.85rem; white-space: pre-wrap; }
+  footer { padding-bottom: var(--space-4); font-size: 0.85rem; color: var(--color-muted); }
+</style>
+</head>
+<body>
+<!-- 画面の文言は data-i18n のキーで、スクリプトの MESSAGES（日本語・英語）から入れる。 -->
+<header>
+  <div class="header-row">
+    <h1 data-i18n="page.title"></h1>
+    <button id="lang-button" type="button" data-i18n="lang.switch" lang=""></button>
+  </div>
+  <p class="lead" data-i18n="page.lead"></p>
+</header>
+
+<main>
+  <section class="panel notice" aria-labelledby="notice-heading">
+    <h2 id="notice-heading" data-i18n="notice.heading"></h2>
+    <ul id="notice-list"></ul>
+  </section>
+
+  <form id="extract-form" class="panel" novalidate>
+    <div class="field">
+      <label class="field-label" for="site-url" data-i18n="form.urlLabel"></label>
+      <input id="site-url" type="url" placeholder="https://example.com/" autocomplete="url" required>
+      <p class="hint" data-i18n="form.urlHint"></p>
+    </div>
+
+    <fieldset id="type-choices">
+      <legend data-i18n="form.typesLegend"></legend>
+      <!-- POST_TYPES から生成する -->
+    </fieldset>
+
+    <fieldset id="mode-choices">
+      <legend data-i18n="form.modeLegend"></legend>
+      <!-- MODES から生成する -->
+      <p class="hint" data-i18n="form.modeHint"></p>
+    </fieldset>
+
+    <div class="actions">
+      <button id="run-button" class="primary" type="submit" data-i18n="form.run"></button>
+      <button id="abort-button" type="button" disabled data-i18n="form.abort"></button>
+    </div>
+  </form>
+
+  <section id="message-panel" class="panel is-hidden" role="alert" aria-live="assertive"></section>
+
+  <section id="progress-panel" class="panel is-hidden" aria-labelledby="progress-heading">
+    <h2 id="progress-heading" data-i18n="progress.heading"></h2>
+    <table>
+      <thead><tr>
+        <th data-i18n="progress.colType"></th>
+        <th data-i18n="progress.colStatus"></th>
+        <th data-i18n="progress.colCount"></th>
+        <th data-i18n="progress.colPage"></th>
+        <th class="col-progress" data-i18n="progress.colBar"></th>
+      </tr></thead>
+      <tbody id="progress-rows"></tbody>
+    </table>
+  </section>
+
+  <section id="result-panel" class="panel is-hidden" aria-labelledby="result-heading">
+    <h2 id="result-heading" data-i18n="result.heading"></h2>
+    <table>
+      <thead><tr>
+        <th data-i18n="result.colType"></th>
+        <th data-i18n="result.colFetched"></th>
+        <th data-i18n="result.colTotal"></th>
+        <th data-i18n="result.colFailedPages"></th>
+        <th data-i18n="result.colNote"></th>
+      </tr></thead>
+      <tbody id="summary-rows"></tbody>
+    </table>
+    <h2 class="section-gap" data-i18n="result.filesHeading"></h2>
+    <table>
+      <thead><tr>
+        <th data-i18n="result.colFile"></th>
+        <th data-i18n="result.colSize"></th>
+        <th data-i18n="result.colSave"></th>
+      </tr></thead>
+      <tbody id="file-rows"></tbody>
+    </table>
+    <div class="actions section-gap">
+      <button id="save-folder-button" class="primary is-hidden" type="button" data-i18n="result.saveFolder"></button>
+      <button id="download-all-button" type="button" data-i18n="result.downloadAll"></button>
+    </div>
+    <p class="hint" data-i18n="result.saveHint"></p>
+  </section>
+
+  <section id="selftest-panel" class="panel is-hidden" aria-labelledby="selftest-heading">
+    <h2 id="selftest-heading" data-i18n="selftest.heading"></h2>
+    <div id="selftest-output"></div>
+  </section>
+</main>
+
+<footer>
+  <p><span data-i18n="footer.source"></span><a href="https://github.com/TogashiKensuke/wp-migration-extractor">github.com/TogashiKensuke/wp-migration-extractor</a></p>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  // 目次
+  //   1. 定数
+  //   2. 画面の文言（MESSAGES：日本語・英語）
+  //   3. エラー種別（ERROR_KINDS）
+  //   4. 投稿タイプ定義（POST_TYPES）
+  //   5. 汎用ユーティリティ（HTML→テキスト、数値・待機、サイズ表示）
+  //   6. URL 組み立て
+  //   7. 通信（1リクエストと再試行）
+  //   8. REST の場所の検出
+  //   9. ページング取得
+  //  10. カテゴリ・タグ名の解決
+  //  11. 出力（CSV / JSON）
+  //  12. 抽出の実行（取得 → ファイル化をまとめる）
+  //  13. ブラウザへの保存（ダウンロード / フォルダ選択）
+  //  14. 画面
+  //  15. 自己テスト（?selftest）
+  //  16. 起動
+  //
+  // 1〜12 は画面にもブラウザの保存機能にも触らない（HTML→テキスト変換の DOMParser だけ例外）。fetch・待機は引数で差し替えられる。
+  // JS を別ファイル・モジュールに分けないのは、index.html をダブルクリックで開いたとき（file://）に
+  // モジュール読み込みがブラウザに拒否されるため（SPEC §3）。
+
+  // ---- 1. 定数 ----
+
+  const PER_PAGE = 100; // REST API の上限（SPEC §4）
+  const FALLBACK_PER_PAGE = 20; // 重くて失敗したページを分けて取り直すときの件数。PER_PAGE を割り切れる値にする
+  const MAX_PAGES = 10000; // ページ番号を無視して同じ内容を返し続けるサーバーなどで、止まらなくなるのを防ぐ上限
+  const MAX_CONSECUTIVE_FAILED_PAGES = 3; // 連続でこれだけ失敗したら、塞がれたとみなしてその投稿タイプを打ち切る
+  const REQUEST_INTERVAL_MS = 300; // 相手サーバーに負荷をかけないための間隔
+  const REQUEST_TIMEOUT_MS = 60000;
+  const DETECTION_TIMEOUT_MS = 20000;
+  const MAX_RETRIES = 3;
+  const FALLBACK_MAX_RETRIES = 1; // 分けて取り直すときは、1ページの処理時間が膨らみすぎないよう再試行を絞る
+  const RETRY_BASE_DELAY_MS = 2000;
+  const RETRY_MAX_DELAY_MS = 60000;
+  const OBJECT_URL_REVOKE_DELAY_MS = 30000; // すぐに解放するとダウンロード開始前に消えるブラウザがある
+  const DOWNLOAD_ALL_INTERVAL_MS = 500; // 連続ダウンロードをブラウザに止められないための間隔
+  const HEADER_TOTAL = 'X-WP-Total';
+  const HEADER_TOTAL_PAGES = 'X-WP-TotalPages';
+  const REST_NAMESPACE = 'wp/v2';
+  const API_STYLE_PRETTY = 'pretty'; // {site}/wp-json/{route}
+  const API_STYLE_PLAIN = 'plain'; // {site}/?rest_route=/{route}（パーマリンクが基本設定のサイト）
+  const MODE_LIST = 'list';
+  const MODE_FULL = 'full';
+  const MODES = [{ value: MODE_LIST }, { value: MODE_FULL }]; // 表示名は MESSAGES の mode.<value>
+  const PARTIAL_FILE_SUFFIX = '_partial'; // 中止で途中までになったファイルの目印
+  const JSON_OMITTED_KEYS = ['_links']; // REST の案内用リンク。移行には使わず、ファイルを重くするだけなので JSON から外す
+  const PHASE = { WAITING: 'waiting', FETCHING: 'fetching', TERMS: 'terms', DONE: 'done', ERROR: 'error', ABORTED: 'aborted' };
+  const PHASE_STATUS_CLASS = { [PHASE.DONE]: 'status-done', [PHASE.ERROR]: 'status-error', [PHASE.ABORTED]: 'status-error' };
+  const UNSETTLED_PHASES = [PHASE.WAITING, PHASE.FETCHING, PHASE.TERMS];
+  // ページングを途中で止めた理由。メモ欄の文言は MESSAGES の stop.<理由>。
+  const STOP_REASON = { UNKNOWN_TOTAL: 'unknownTotal', TOO_MANY_FAILURES: 'tooManyFailures', NO_NEW_ITEMS: 'noNewItems', PAGE_LIMIT: 'pageLimit', ABORTED: 'aborted' };
+  const LIST_SEPARATOR = ' | ';
+  const CSV_BOM = '﻿';
+  const CSV_NEWLINE = '\r\n';
+  // Excel が数式として実行する先頭文字。= + - @ に加え、タブ・CR で始めて判定をすり抜ける手口も塞ぐ（OWASP の CSV Injection 対策）。
+  const CSV_FORMULA_PREFIX = /^[=+\-@\t\r]/;
+  const LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
+  // ---- 2. 画面の文言（MESSAGES：日本語・英語） ----
+  // 画面に出る文言はすべてここに置き、t(キー) で引く。キーは両言語で同じものをそろえる（自己テストで照合）。
+  // 例外：エラーの「詳細」欄（ExtractError の detail）は HTTP ステータス等の技術情報なので翻訳せず英語固定にする。
+  // README.md / README.en.md の「うまくいかないとき」の表にも error.<種別>.title と同じ文言を載せている。直したらそちらも直す。
+  // 値が関数のものは、件数などを差し込んで文を作る。notice.items の { strong } は強調表示する部分。
+
+  const LANGUAGES = ['ja', 'en'];
+
+  const MESSAGES = {
+    ja: {
+      'page.title': 'WP移行エクストラクター',
+      'page.lead': 'WordPress サイトの URL を入れると、公開 REST API から投稿・固定ページ・メディアの一覧（CSV）と本文入りデータ（JSON）を取り出します。ブラウザだけで動きます。',
+      'lang.switch': 'English',
+      'notice.heading': '使う前に',
+      'notice.items': [
+        ['取れるのは', { strong: '公開されているコンテンツだけ' }, 'です。下書き・非公開の記事、設定、ユーザー、プラグインのデータは取れません。'],
+        [{ strong: 'REST API を塞いでいるサイトでは動きません。' }],
+        ['取得したデータは', { strong: 'あなたのブラウザ内に留まり、外部へは送信しません' }, '。通信は「このページ → 対象の WordPress サイト」への読み取りだけです。'],
+        ['本文はサイトが表示用に出力した HTML です（ショートコードは展開済み）。編集画面の元データではありません。'],
+        ['カスタム投稿タイプ・カスタム分類、メディアの実ファイルは対象外です（メディアは一覧と情報のみ）。'],
+        ['取得したコンテンツの権利は各サイトの権利者にあります。自分が管理している、または移行・棚卸しを任されたサイトなど、権利者の了解がある範囲で使ってください。']
+      ],
+      'form.urlLabel': '対象サイトの URL（トップページ）',
+      'form.urlHint': '例：https://wordpress.org/news/　サブディレクトリに設置されたサイトは、そのディレクトリまで入れてください。',
+      'form.typesLegend': '取得する対象',
+      'form.modeLegend': '出力',
+      'form.modeHint': '本文込みはデータが重くなるため、投稿タイプごとに JSON を分けて出します。まずは一覧のみで件数を確かめるのがおすすめです。',
+      'form.run': '取得を開始',
+      'form.abort': '中止',
+      'type.posts': '投稿',
+      'type.pages': '固定ページ',
+      'type.media': 'メディア',
+      'mode.list': '一覧のみ（CSV）',
+      'mode.full': '本文込み（CSV＋JSON）',
+      'progress.heading': '進捗',
+      'progress.colType': '対象',
+      'progress.colStatus': '状態',
+      'progress.colCount': '件数',
+      'progress.colPage': 'ページ',
+      'progress.colBar': '進み具合',
+      'phase.waiting': '待機中',
+      'phase.fetching': '取得中',
+      'phase.terms': 'カテゴリ・タグ名を取得中',
+      'phase.done': '完了',
+      'phase.error': '失敗',
+      'phase.aborted': '中止',
+      'result.heading': '結果',
+      'result.colType': '対象',
+      'result.colFetched': '取得件数',
+      'result.colTotal': '総数（X-WP-Total）',
+      'result.colFailedPages': '失敗ページ',
+      'result.colNote': 'メモ',
+      'result.filesHeading': 'ファイル',
+      'result.colFile': 'ファイル',
+      'result.colSize': '概算サイズ',
+      'result.colSave': '保存',
+      'result.download': 'ダウンロード',
+      'result.saveFolder': 'フォルダを選んで全部保存',
+      'result.downloadAll': 'すべてダウンロード',
+      'result.saveHint': '「ダウンロード」はブラウザのダウンロードフォルダに保存します。「フォルダを選んで全部保存」は保存先のフォルダを1回選ぶだけで全ファイルを書き出します（Chrome / Edge のみ）。',
+      'selftest.heading': '自己テスト',
+      'footer.source': 'ソースコード：',
+      'error.causesHeading': '考えられる原因',
+      'error.detail': '詳細：',
+      'error.invalidUrl': {
+        title: 'URL の形式が正しくありません',
+        causes: ['https:// から始まるサイトのトップページの URL を入れてください。']
+      },
+      'error.mixedContent': {
+        title: 'https のページから http のサイトは読めません',
+        causes: [
+          'ブラウザの安全機能により、https で開いたこのページから http:// のサイトへの通信は遮断されます。',
+          '対象サイトが https に対応していれば、https:// に変えて試してください。',
+          'またはリポジトリをダウンロードし、index.html を直接開いて使ってください。'
+        ]
+      },
+      'error.accessDenied': {
+        title: 'REST API へのアクセスを拒否されました（401 / 403）',
+        causes: [
+          'セキュリティプラグインなどで、ログインしていない人への REST API 公開が止められている可能性があります。',
+          'ファイアウォール（WAF）やボット対策が、アクセス元や頻度を理由に拒否している可能性があります。',
+          'このツールはログインせずに公開データだけを読むため、ログインが必要なサイトでは使えません。'
+        ]
+      },
+      'error.restNotFound': {
+        title: 'REST API に到達できません（404）',
+        causes: [
+          'REST API が無効化されているか、プラグインで塞がれている可能性があります。',
+          'WordPress ではないサイトの可能性があります。'
+        ]
+      },
+      'error.serverError': {
+        title: 'サイト側でエラーが起きました（5xx）',
+        causes: ['サイトが混み合っているか、一時的に止まっている可能性があります。時間をおいて試してください。']
+      },
+      'error.rateLimited': {
+        title: 'アクセスが多すぎるとしてサイトに断られました（429）',
+        causes: ['時間をおいてから試してください。']
+      },
+      'error.notWordPress': {
+        title: 'WordPress の REST API が見つかりません',
+        causes: [
+          'WordPress で作られたサイトではない可能性があります。',
+          'URL がサイトのトップページを指していない可能性があります（サブディレクトリ設置のサイトはそのディレクトリまで入れてください）。'
+        ]
+      },
+      'error.timeout': {
+        title: 'サイトの応答が時間内に返りませんでした',
+        causes: ['サイトが重いか、止まっている可能性があります。時間をおいて試してください。']
+      },
+      'error.networkOrCors': {
+        title: 'サイトから応答を読み取れませんでした（通信エラーまたは CORS）',
+        causes: [
+          'ブラウザの仕様上、次のどれが原因かは区別できません。',
+          'WordPress ではないサイト、または REST API が無効なサイト（エラー応答にブラウザが読むための許可ヘッダーが付いていない）。',
+          'セキュリティプラグインや CDN が、ブラウザからの読み取りに必要なヘッダー（CORS）を削っている。',
+          'URL の打ち間違い、サイトの停止、ネットワークの不調。'
+        ]
+      },
+      'error.invalidResponse': {
+        title: 'サイトの応答が想定した形で読めませんでした',
+        causes: [
+          'WordPress ではないサイトの可能性があります。',
+          'プラグインやテーマが応答に余計な出力（PHP の警告など）を混ぜている可能性があります。'
+        ]
+      },
+      'error.unknown': {
+        title: '想定していないエラーが起きました',
+        causes: ['時間をおいて試してください。続く場合は詳細を添えて GitHub の Issue で知らせてください。']
+      },
+      'stop.unknownTotal': () => '総ページ数が分からないため、失敗したページより後は取得していません（欠けている件数は不明）',
+      'stop.tooManyFailuresRange': (from, to) => '連続で失敗したため、ページ ' + from + '〜' + to + ' は取得していません',
+      'stop.tooManyFailures': () => '連続で失敗したため打ち切りました',
+      'stop.noNewItems': () => 'ページを進めても新しい項目が返らなくなったため打ち切りました',
+      'stop.pageLimit': (limit) => '上限の ' + limit + ' ページに達したため打ち切りました',
+      'stop.aborted': (page) => '中止したため途中までです（ページ ' + page + ' まで取得）',
+      'stop.abortedNothing': '中止したため、取得できた項目はありません',
+      'note.partialFile': (suffix) => '全件そろっていないため、ファイル名に ' + suffix + ' を付けています',
+      'note.skippedByAbort': '中止したため取得していません',
+      'note.failedPages': (pages, perPage) => 'ページ ' + pages + ' の取得に失敗（1ページあたり最大 ' + perPage + ' 件が欠けている可能性）',
+      'note.partialPages': (pages, chunkSize) => 'ページ ' + pages + ' は一部だけ取得（' + chunkSize + ' 件単位で失敗した区切りあり）',
+      'note.unresolvedTerms': (count) => 'カテゴリ・タグ ' + count + ' 件は名前を取得できず、id のまま出力',
+      'note.fewerThanTotal': (diff) => '総数より ' + diff + ' 件少ない：添付先が非公開のメディアなど、総数には数えられるが公開されていない項目がある可能性',
+      'note.moreThanTotal': '取得中に追加された項目がある可能性',
+      'note.noTotal': 'サイトが総数を返さなかったため、件数の照合はできません',
+      'note.separator': '／',
+      'msg.selectType': '取得する対象を1つ以上選んでください',
+      'msg.aborted': '中止しました。',
+      'msg.abortedWithFiles': (suffix) => '中止しました。取得できた分は下のファイルに残しています（全件そろっていないものは名前に ' + suffix + ' 付き）。',
+      'msg.savedToFolder': (count) => count + ' 個のファイルを選んだフォルダに保存しました。',
+      'msg.saveFailed': (detail, savedCount) => '保存できませんでした：' + detail + '（' + savedCount + ' 個目までは保存済み。残りは「ダウンロード」ボタンで保存してください）',
+      'msg.confirmOverwrite': (names) => '選んだフォルダに同じ名前のファイルがあります。上書きしますか？\n\n' + names.join('\n')
+    },
+    en: {
+      'page.title': 'WP Migration Extractor',
+      'page.lead': 'Enter a WordPress site URL to extract lists (CSV) and full-content data (JSON) of its posts, pages, and media from the public REST API. Runs entirely in your browser.',
+      'lang.switch': '日本語',
+      'notice.heading': 'Before you start',
+      'notice.items': [
+        ['Only ', { strong: 'publicly available content' }, ' can be retrieved. Drafts, private posts, settings, users, and plugin data cannot be retrieved.'],
+        [{ strong: 'It does not work on sites that block the REST API.' }],
+        ['Retrieved data ', { strong: 'stays in your browser and is never sent anywhere else' }, '. The only traffic is read requests from this page to the target WordPress site.'],
+        ['Post content is the HTML the site renders for display (shortcodes already expanded), not the original data from the editor.'],
+        ['Custom post types, custom taxonomies, and actual media files are out of scope (media is listed with its metadata only).'],
+        ['Rights to the retrieved content belong to each site’s rights holder. Use this tool only with the rights holder’s consent, such as on sites you manage or have been asked to migrate or audit.']
+      ],
+      'form.urlLabel': 'Target site URL (home page)',
+      'form.urlHint': 'Example: https://wordpress.org/news/ — for a site installed in a subdirectory, include that directory.',
+      'form.typesLegend': 'What to retrieve',
+      'form.modeLegend': 'Output',
+      'form.modeHint': 'Full content can be large, so JSON is split into one file per post type. We recommend checking the counts with "List only" first.',
+      'form.run': 'Start',
+      'form.abort': 'Cancel',
+      'type.posts': 'Posts',
+      'type.pages': 'Pages',
+      'type.media': 'Media',
+      'mode.list': 'List only (CSV)',
+      'mode.full': 'Full content (CSV + JSON)',
+      'progress.heading': 'Progress',
+      'progress.colType': 'Type',
+      'progress.colStatus': 'Status',
+      'progress.colCount': 'Items',
+      'progress.colPage': 'Page',
+      'progress.colBar': 'Progress',
+      'phase.waiting': 'Waiting',
+      'phase.fetching': 'Fetching',
+      'phase.terms': 'Fetching category/tag names',
+      'phase.done': 'Done',
+      'phase.error': 'Failed',
+      'phase.aborted': 'Canceled',
+      'result.heading': 'Results',
+      'result.colType': 'Type',
+      'result.colFetched': 'Retrieved',
+      'result.colTotal': 'Total (X-WP-Total)',
+      'result.colFailedPages': 'Failed pages',
+      'result.colNote': 'Notes',
+      'result.filesHeading': 'Files',
+      'result.colFile': 'File',
+      'result.colSize': 'Approx. size',
+      'result.colSave': 'Save',
+      'result.download': 'Download',
+      'result.saveFolder': 'Save all to a folder',
+      'result.downloadAll': 'Download all',
+      'result.saveHint': '"Download" saves to your browser’s download folder. "Save all to a folder" writes every file after you pick a folder once (Chrome / Edge only).',
+      'selftest.heading': 'Self-test',
+      'footer.source': 'Source code: ',
+      'error.causesHeading': 'Possible causes',
+      'error.detail': 'Details: ',
+      'error.invalidUrl': {
+        title: 'The URL is not valid',
+        causes: ['Enter the URL of the site’s home page, starting with https://.']
+      },
+      'error.mixedContent': {
+        title: 'An http site cannot be read from an https page',
+        causes: [
+          'For security, browsers block requests from this https page to http:// sites.',
+          'If the target site supports https, try again with https://.',
+          'Alternatively, download the repository and open index.html directly.'
+        ]
+      },
+      'error.accessDenied': {
+        title: 'Access to the REST API was denied (401 / 403)',
+        causes: [
+          'A security plugin or similar may be blocking the REST API for visitors who are not logged in.',
+          'A firewall (WAF) or bot protection may be rejecting requests based on origin or frequency.',
+          'This tool reads public data only, without logging in, so it cannot be used on sites that require login.'
+        ]
+      },
+      'error.restNotFound': {
+        title: 'The REST API could not be reached (404)',
+        causes: [
+          'The REST API may be disabled or blocked by a plugin.',
+          'The site may not be a WordPress site.'
+        ]
+      },
+      'error.serverError': {
+        title: 'The site returned a server error (5xx)',
+        causes: ['The site may be busy or temporarily down. Please try again later.']
+      },
+      'error.rateLimited': {
+        title: 'The site refused the requests as too many (429)',
+        causes: ['Please wait a while and try again.']
+      },
+      'error.notWordPress': {
+        title: 'No WordPress REST API was found',
+        causes: [
+          'The site may not be built with WordPress.',
+          'The URL may not point to the site’s home page (for a site in a subdirectory, include that directory).'
+        ]
+      },
+      'error.timeout': {
+        title: 'The site did not respond in time',
+        causes: ['The site may be slow or down. Please try again later.']
+      },
+      'error.networkOrCors': {
+        title: 'Could not read a response from the site (network error or CORS)',
+        causes: [
+          'Browsers do not let us tell which of the following is the cause:',
+          'The site is not WordPress, or its REST API is disabled (the error response lacks the headers that allow browsers to read it).',
+          'A security plugin or CDN strips the headers (CORS) that browsers need to read the response.',
+          'A typo in the URL, the site being down, or a network problem.'
+        ]
+      },
+      'error.invalidResponse': {
+        title: 'The site’s response was not in the expected format',
+        causes: [
+          'The site may not be a WordPress site.',
+          'A plugin or theme may be adding extra output (such as PHP warnings) to the response.'
+        ]
+      },
+      'error.unknown': {
+        title: 'An unexpected error occurred',
+        causes: ['Please try again later. If it keeps happening, let us know via a GitHub issue with the details.']
+      },
+      'stop.unknownTotal': () => 'The total number of pages is unknown, so pages after the failed one were not retrieved (number of missing items unknown)',
+      'stop.tooManyFailuresRange': (from, to) => 'Stopped after consecutive failures; pages ' + from + '–' + to + ' were not retrieved',
+      'stop.tooManyFailures': () => 'Stopped after consecutive failures',
+      'stop.noNewItems': () => 'Stopped because further pages returned no new items',
+      'stop.pageLimit': (limit) => 'Stopped at the limit of ' + limit + ' pages',
+      'stop.aborted': (page) => 'Incomplete because it was canceled (retrieved up to page ' + page + ')',
+      'stop.abortedNothing': 'Canceled before any items were retrieved',
+      'note.partialFile': (suffix) => 'Not all items were retrieved, so ' + suffix + ' is appended to the file names',
+      'note.skippedByAbort': 'Not retrieved because the run was canceled',
+      'note.failedPages': (pages, perPage) => 'Failed to retrieve page ' + pages + ' (up to ' + perPage + ' items per page may be missing)',
+      'note.partialPages': (pages, chunkSize) => 'Page ' + pages + ' retrieved only partially (some ' + chunkSize + '-item chunks failed)',
+      'note.unresolvedTerms': (count) => count + ' category/tag names could not be retrieved and are output as IDs',
+      'note.fewerThanTotal': (diff) => diff + ' fewer than the total: the total may include items that are not public, such as media attached to private posts',
+      'note.moreThanTotal': 'Items may have been added during retrieval',
+      'note.noTotal': 'The site did not return a total, so the count cannot be checked',
+      'note.separator': ' / ',
+      'msg.selectType': 'Select at least one type to retrieve',
+      'msg.aborted': 'Canceled.',
+      'msg.abortedWithFiles': (suffix) => 'Canceled. What was retrieved is kept in the files below (files that are not complete have ' + suffix + ' in the name).',
+      'msg.savedToFolder': (count) => 'Saved ' + count + ' files to the selected folder.',
+      'msg.saveFailed': (detail, savedCount) => 'Could not save: ' + detail + ' (' + savedCount + ' files were saved; please use the "Download" buttons for the rest)',
+      'msg.confirmOverwrite': (names) => 'The selected folder already contains files with the same names. Overwrite them?\n\n' + names.join('\n')
+    }
+  };
+
+  let currentLanguage = 'ja';
+
+  function t(key, ...args) {
+    const value = MESSAGES[currentLanguage][key];
+    if (value === undefined) throw new Error('未定義の文言キー: ' + key);
+    return typeof value === 'function' ? value(...args) : value;
+  }
+
+  // ?lang=en / ?lang=ja を優先し、無ければブラウザの優先言語のどれかに日本語があれば日本語、無ければ英語。
+  // 主な使い手は日本の制作者（SPEC §2）。表示言語を英語にしていても日本語を優先言語に入れている人は日本語で開く。
+  function initialLanguage(search, browserLanguages) {
+    const requested = new URLSearchParams(search).get('lang');
+    if (LANGUAGES.includes(requested)) return requested;
+    return (browserLanguages || []).some((language) => String(language).toLowerCase().startsWith('ja')) ? 'ja' : 'en';
+  }
+
+  // 言語は2つだけという前提をここに閉じ込める。
+  function otherLanguage(language) {
+    return LANGUAGES.find((candidate) => candidate !== language);
+  }
+
+  // ---- 3. エラー種別（ERROR_KINDS） ----
+  // 再試行の可否・検出時の優先順位を、種別ごとにここへまとめる。画面の文言は MESSAGES の error.<種別>（internal 以外はすべて必要）。
+  // ブラウザからは、CORS で遮断されたのか、ネットワークが落ちたのか、ドメインが無いのかを区別できない（すべて TypeError）。
+  // そのため原因は断定せず「考えられる原因」を並べる（SPEC §4・§5-8）。
+  //   retryable: 時間をおけば通る可能性があるので、同じリクエストを再試行する
+  //   retryWithSmallerPages: 重さが原因と考えられるので、件数を減らして取り直す。
+  //     通信/CORS エラーには付けない（WAF が頻度で止めた合図のことが多く、分けて送り直すと逆に負荷になる）
+  //   detectionPriority: REST の場所を2通り試して両方失敗したとき、小さい数ほど優先して画面に出す（原因に近い情報を優先）
+  //   internal: 画面には出さない、処理の合図としてだけ使う種別
+
+  const ERROR_KINDS = {
+    invalidUrl: {},
+    mixedContent: {},
+    accessDenied: { detectionPriority: 0 },
+    restNotFound: { detectionPriority: 1 },
+    serverError: { retryable: true, retryWithSmallerPages: true, detectionPriority: 2 },
+    rateLimited: { retryable: true, detectionPriority: 2 },
+    notWordPress: { detectionPriority: 3 },
+    timeout: { retryable: true, retryWithSmallerPages: true, detectionPriority: 4 },
+    networkOrCors: { retryable: true, detectionPriority: 5 },
+    invalidResponse: {},
+    pageOutOfRange: { internal: true },
+    unknown: {}
+  };
+
+  class ExtractError extends Error {
+    constructor(kind, detail) {
+      if (!ERROR_KINDS[kind]) throw new Error('未定義のエラー種別: ' + kind);
+      super(kind);
+      this.name = 'ExtractError';
+      this.kind = kind;
+      this.detail = detail || '';
+      this.retryAfterMs = null;
+    }
+  }
+
+  // 種別名の打ち間違いは、比較が黙って false になるのではなく例外で気づけるようにする。
+  function isKind(error, kind) {
+    if (!ERROR_KINDS[kind]) throw new Error('未定義のエラー種別: ' + kind);
+    return error instanceof ExtractError && error.kind === kind;
+  }
+
+  function kindHas(error, property) {
+    return error instanceof ExtractError && Boolean(ERROR_KINDS[error.kind][property]);
+  }
+
+  function kindFromStatus(status, bodyCode) {
+    if (status === 401 || status === 403) return 'accessDenied';
+    if (status === 404) return 'restNotFound';
+    if (status === 429) return 'rateLimited';
+    if (status >= 500) return 'serverError';
+    if (status === 400 && bodyCode === 'rest_post_invalid_page_number') return 'pageOutOfRange';
+    return 'unknown';
+  }
+
+  function errorMessageOf(error) {
+    return String(error && error.message || error);
+  }
+
+  function isAbortError(error) {
+    return Boolean(error) && error.name === 'AbortError';
+  }
+
+  // ---- 4. 投稿タイプ定義（POST_TYPES） ----
+  // 投稿タイプの追加・列の変更はここで行う（表示名は MESSAGES の type.<typeKey> に足す）。
+  // fields は一覧モードの _fields（REST から取る項目）に使う。本文込みモードは _fields を付けずに全項目を取り、JSON に収める。
+
+  function plainColumn(header, field) {
+    return { header: header, fields: [field], value: (item) => item[field] };
+  }
+
+  function renderedTextColumn(header, field) {
+    return { header: header, fields: [field], value: (item) => htmlToText(item[field] && item[field].rendered) };
+  }
+
+  function termColumn(field) {
+    return { header: field, fields: [field], value: (item, termNamesByField) => termNames(item[field], termNamesByField[field]) };
+  }
+
+  // media_details はスキーマに中身の定義が無く、_fields=media_details.width のような絞り込みが効かない（何も返らない）。丸ごと取る。
+  function mediaDetailColumn(key) {
+    return { header: key, fields: ['media_details'], value: (item) => (item.media_details ? item.media_details[key] : '') };
+  }
+
+  const COMMON_HEAD_COLUMNS = [
+    plainColumn('id', 'id'),
+    renderedTextColumn('title', 'title'),
+    plainColumn('url', 'link')
+  ];
+  const COMMON_META_COLUMNS = [
+    plainColumn('date', 'date'),
+    plainColumn('modified', 'modified'),
+    plainColumn('slug', 'slug')
+  ];
+  const ARTICLE_TAIL_COLUMNS = [
+    renderedTextColumn('excerpt', 'excerpt'),
+    plainColumn('featured_media', 'featured_media'),
+    plainColumn('author', 'author'),
+    { header: 'password_protected', fields: ['content.protected'], value: (item) => Boolean(item.content && item.content.protected) }
+  ];
+
+  const POST_TYPES = [
+    {
+      typeKey: 'posts',
+      route: REST_NAMESPACE + '/posts',
+      termTaxonomies: [
+        { field: 'categories', route: REST_NAMESPACE + '/categories' },
+        { field: 'tags', route: REST_NAMESPACE + '/tags' }
+      ],
+      columns: [...COMMON_HEAD_COLUMNS, ...COMMON_META_COLUMNS, termColumn('categories'), termColumn('tags'), ...ARTICLE_TAIL_COLUMNS]
+    },
+    {
+      typeKey: 'pages',
+      route: REST_NAMESPACE + '/pages',
+      termTaxonomies: [],
+      columns: [...COMMON_HEAD_COLUMNS, ...COMMON_META_COLUMNS, plainColumn('parent', 'parent'), plainColumn('menu_order', 'menu_order'), ...ARTICLE_TAIL_COLUMNS]
+    },
+    {
+      typeKey: 'media',
+      route: REST_NAMESPACE + '/media',
+      termTaxonomies: [],
+      columns: [
+        ...COMMON_HEAD_COLUMNS,
+        plainColumn('source_url', 'source_url'),
+        ...COMMON_META_COLUMNS,
+        plainColumn('mime_type', 'mime_type'),
+        plainColumn('media_type', 'media_type'),
+        plainColumn('alt_text', 'alt_text'),
+        mediaDetailColumn('width'),
+        mediaDetailColumn('height'),
+        mediaDetailColumn('filesize'),
+        plainColumn('attached_to', 'post')
+      ]
+    }
+  ];
+
+  function listFieldsOf(postType) {
+    const fields = postType.columns.flatMap((column) => column.fields);
+    return Array.from(new Set(fields)).join(',');
+  }
+
+  function termNames(ids, nameById) {
+    if (!Array.isArray(ids)) return '';
+    return ids.map((id) => (nameById && nameById.has(id) ? nameById.get(id) : String(id))).join(LIST_SEPARATOR);
+  }
+
+  // ---- 5. 汎用ユーティリティ（HTML→テキスト、数値・待機、サイズ表示） ----
+
+  // REST の title.rendered などは HTML（実体参照を含む）。DOMParser の文書はスクリプトも画像も実行・読み込みしないので安全に文字だけ取り出せる。
+  function htmlToText(html) {
+    if (html == null || html === '') return '';
+    const doc = new DOMParser().parseFromString(String(html), 'text/html');
+    return doc.body.textContent.replace(/\s+/g, ' ').trim();
+  }
+
+  function parseIntOrNull(raw) {
+    if (raw == null || raw === '') return null;
+    const value = Number.parseInt(raw, 10);
+    return Number.isFinite(value) ? value : null;
+  }
+
+  function formatBytes(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function abortError() {
+    return new DOMException('Aborted', 'AbortError');
+  }
+
+  function sleep(ms, signal) {
+    return new Promise((resolve, reject) => {
+      if (signal && signal.aborted) { reject(abortError()); return; }
+      const onAbort = () => { clearTimeout(timer); reject(abortError()); };
+      const timer = setTimeout(() => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  // options.sleepImpl を渡すと待機を差し替えられる（自己テストで実時間を待たないため）。
+  function wait(ms, options) {
+    return (options.sleepImpl || sleep)(ms, options.signal);
+  }
+
+  // ---- 6. URL 組み立て ----
+
+  // 入力された URL をサイトのルート（末尾スラッシュ付き）にそろえる。/wp-json/ 以下を貼られた場合はそこを切り落とす。
+  function normalizeSiteUrl(input) {
+    const trimmed = String(input || '').trim();
+    if (!trimmed) throw new ExtractError('invalidUrl');
+    const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : 'https://' + trimmed;
+    let url;
+    try {
+      url = new URL(withScheme);
+    } catch (e) {
+      throw new ExtractError('invalidUrl');
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new ExtractError('invalidUrl');
+    let path = url.pathname;
+    const restIndex = path.indexOf('/wp-json');
+    if (restIndex !== -1) path = path.slice(0, restIndex);
+    if (!path.endsWith('/')) path += '/';
+    return url.origin + path;
+  }
+
+  function apiBaseCandidates(siteUrl) {
+    return [
+      { style: API_STYLE_PRETTY, root: siteUrl + 'wp-json/' },
+      { style: API_STYLE_PLAIN, root: siteUrl }
+    ];
+  }
+
+  function buildRestUrl(apiBase, route, params) {
+    let url;
+    if (apiBase.style === API_STYLE_PRETTY) {
+      url = new URL(route, apiBase.root);
+    } else {
+      url = new URL(apiBase.root);
+      url.searchParams.set('rest_route', '/' + route);
+    }
+    Object.keys(params || {}).forEach((key) => url.searchParams.set(key, String(params[key])));
+    return url.toString();
+  }
+
+  // https のページ（GitHub Pages）から http のサイトを読むとブラウザが遮断する（混在コンテンツ）。localhost だけは例外的に許される。
+  function isBlockedAsMixedContent(pageProtocol, siteUrl) {
+    if (pageProtocol !== 'https:') return false;
+    const url = new URL(siteUrl);
+    return url.protocol === 'http:' && !LOOPBACK_HOSTS.includes(url.hostname);
+  }
+
+  // SPEC の posts.csv 等に、どのサイトのものか分かるよう「ホスト名＋パス」を前に付ける（複数サイトを扱っても混ざらないように）。
+  function fileNameFor(siteUrl, typeKey, extension, partial) {
+    const url = new URL(siteUrl);
+    const siteSlug = (url.host + url.pathname).replace(/\/+$/, '').replace(/[^a-zA-Z0-9.-]+/g, '-');
+    return siteSlug + '_' + typeKey + (partial ? PARTIAL_FILE_SUFFIX : '') + '.' + extension;
+  }
+
+  // ---- 7. 通信（1リクエストと再試行） ----
+
+  // 認証情報（Cookie）は送らない：利用者が対象サイトにログイン中でも、公開データだけを読むため。
+  // カスタムヘッダーも付けない：付けるとプリフライト（OPTIONS）が飛び、塞がれやすくなる。
+  async function requestJson(url, options) {
+    const timeoutController = new AbortController();
+    const onOuterAbort = () => timeoutController.abort();
+    if (options.signal) {
+      if (options.signal.aborted) throw abortError();
+      options.signal.addEventListener('abort', onOuterAbort, { once: true });
+    }
+    const timer = setTimeout(() => timeoutController.abort(), options.timeoutMs || REQUEST_TIMEOUT_MS);
+    try {
+      const response = await options.fetchImpl(url, { method: 'GET', credentials: 'omit', signal: timeoutController.signal });
+      const text = await response.text();
+      let data;
+      let parsed = true;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        parsed = false;
+      }
+      if (!response.ok) {
+        const bodyCode = parsed && data ? data.code : undefined;
+        const error = new ExtractError(kindFromStatus(response.status, bodyCode), 'HTTP ' + response.status + (bodyCode ? ' ' + bodyCode : ''));
+        // Retry-After は CORS で公開されていないと読めない（null）。読めたときだけ従う。
+        const retryAfterSeconds = parseIntOrNull(response.headers.get('Retry-After'));
+        error.retryAfterMs = retryAfterSeconds == null ? null : retryAfterSeconds * 1000;
+        throw error;
+      }
+      if (!parsed) throw new ExtractError('invalidResponse', 'HTTP ' + response.status + ' (not JSON)');
+      return { data: data, headers: response.headers };
+    } catch (error) {
+      if (error instanceof ExtractError) throw error;
+      if (options.signal && options.signal.aborted) throw abortError();
+      if (isAbortError(error)) throw new ExtractError('timeout');
+      throw new ExtractError('networkOrCors', errorMessageOf(error));
+    } finally {
+      clearTimeout(timer);
+      if (options.signal) options.signal.removeEventListener('abort', onOuterAbort);
+    }
+  }
+
+  async function requestJsonWithRetry(url, options) {
+    const maxRetries = options.maxRetries == null ? MAX_RETRIES : options.maxRetries;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await requestJson(url, options);
+      } catch (error) {
+        if (!kindHas(error, 'retryable') || attempt >= maxRetries) throw error;
+        const backoff = RETRY_BASE_DELAY_MS * Math.pow(2, attempt);
+        await wait(Math.min(Math.max(backoff, error.retryAfterMs || 0), RETRY_MAX_DELAY_MS), options);
+      }
+    }
+  }
+
+  // ---- 8. REST の場所の検出 ----
+  // サイトのトップ HTML には CORS ヘッダーが付かないので、HTML の Link ヘッダーからの発見は使えない。
+  // /wp-json/ → ?rest_route=/ の順に試し、JSON で返って wp/v2 名前空間を持つものを採用する。
+
+  async function detectApiBase(siteUrl, options) {
+    const detectionOptions = Object.assign({}, options, { timeoutMs: DETECTION_TIMEOUT_MS });
+    const failures = [];
+    for (const candidate of apiBaseCandidates(siteUrl)) {
+      try {
+        const result = await requestJson(buildRestUrl(candidate, '', { _fields: 'name,namespaces' }), detectionOptions);
+        const namespaces = result.data && Array.isArray(result.data.namespaces) ? result.data.namespaces : null;
+        if (namespaces && namespaces.includes(REST_NAMESPACE)) {
+          return { apiBase: candidate, siteName: String(result.data.name || '') };
+        }
+        failures.push(new ExtractError(namespaces ? 'restNotFound' : 'notWordPress', candidate.style + ': no ' + REST_NAMESPACE));
+      } catch (error) {
+        if (!(error instanceof ExtractError)) throw error;
+        // WordPress でないサイトは ?rest_route=/ にトップ HTML を 200 で返す。JSON でないことを「WordPress でない」の手がかりにする。
+        failures.push(isKind(error, 'invalidResponse') ? new ExtractError('notWordPress', error.detail) : error);
+      }
+    }
+    failures.sort((a, b) => detectionPriorityOf(a) - detectionPriorityOf(b));
+    throw failures[0];
+  }
+
+  function detectionPriorityOf(error) {
+    const priority = ERROR_KINDS[error.kind].detectionPriority;
+    return priority == null ? Number.MAX_SAFE_INTEGER : priority;
+  }
+
+  // ---- 9. ページング取得 ----
+  // 並び順を id 昇順に固定し、取得中に投稿が増えてもページがずれないようにする。念のため id で重複も除く。
+  // 途中のページが失敗しても他のページは続け、失敗ページとして結果に残す（1ページ目の失敗だけは全体の失敗）。
+  // 中止されたら、それまでに取れた分を aborted 付きで返す（呼び出し側で途中までのファイルにする）。
+
+  // Link ヘッダに rel="next" があるか。ヘッダ自体が読めない（CORS で公開されていない）ときは null。
+  function hasNextLink(linkHeader) {
+    if (linkHeader == null) return null;
+    return /rel="?next"?/.test(linkHeader);
+  }
+
+  // 次のページを取りに行くか、止めるならその理由（正常な終わりは null）。
+  // サイトによっては途中のページが空で返る（親が非公開の添付ファイルなど、総数には数えられるが公開 API では除外される項目があるため）ので、
+  // 総ページ数が分かる限りそれを優先する。分からないときは、新しい項目が増えなくなった時点で止める（ページ番号を無視するキャッシュ対策）。
+  function nextPageDecision(state) {
+    if (state.totalPages != null) return { next: state.page < state.totalPages, stopReason: null };
+    if (state.itemCount > 0 && state.addedCount === 0) return { next: false, stopReason: STOP_REASON.NO_NEW_ITEMS };
+    if (state.nextLink != null) return { next: state.nextLink, stopReason: null };
+    return { next: state.itemCount > 0, stopReason: null };
+  }
+
+  function pageUrl(apiBase, route, params, page, perPage) {
+    return buildRestUrl(apiBase, route, Object.assign({}, params, { per_page: perPage, page: page, orderby: 'id', order: 'asc' }));
+  }
+
+  // 1ページ分の取得結果は { items, totalItems, totalPages, nextLink, failedChunks } の形にそろえる。
+  function toPageResult(response) {
+    if (!Array.isArray(response.data)) throw new ExtractError('invalidResponse', 'list response is not an array');
+    return {
+      items: response.data,
+      totalItems: parseIntOrNull(response.headers.get(HEADER_TOTAL)),
+      totalPages: parseIntOrNull(response.headers.get(HEADER_TOTAL_PAGES)),
+      nextLink: hasNextLink(response.headers.get('Link')),
+      failedChunks: 0
+    };
+  }
+
+  // 本文込みの100件は、安いサーバーだと描画が重くて 5xx やタイムアウトになりやすい。重さが原因と考えられる失敗だけ、分けて取り直す。
+  async function fetchPage(apiBase, route, params, page, options) {
+    try {
+      return toPageResult(await requestJsonWithRetry(pageUrl(apiBase, route, params, page, PER_PAGE), options));
+    } catch (error) {
+      if (!kindHas(error, 'retryWithSmallerPages')) throw error;
+      return fetchPageInSmallerChunks(apiBase, route, params, page, options);
+    }
+  }
+
+  // 並びは id 昇順で固定なので、PER_PAGE 件の p ページ目 = FALLBACK_PER_PAGE 件の (p-1)×k+1 〜 p×k ページ目（k = PER_PAGE / FALLBACK_PER_PAGE）。
+  // 取れた区切りは残し、失敗した区切りの数を failedChunks で返す。1つも取れなければ例外にする。
+  async function fetchPageInSmallerChunks(apiBase, route, params, page, options) {
+    const chunksPerPage = PER_PAGE / FALLBACK_PER_PAGE;
+    const chunkOptions = Object.assign({}, options, { maxRetries: FALLBACK_MAX_RETRIES });
+    const items = [];
+    let totalItems = null;
+    let failedChunks = 0;
+    let lastError = null;
+    for (let chunk = 1; chunk <= chunksPerPage; chunk++) {
+      await wait(REQUEST_INTERVAL_MS, options);
+      const chunkPage = (page - 1) * chunksPerPage + chunk;
+      try {
+        const result = toPageResult(await requestJsonWithRetry(pageUrl(apiBase, route, params, chunkPage, FALLBACK_PER_PAGE), chunkOptions));
+        items.push(...result.items);
+        if (result.totalItems != null) totalItems = result.totalItems;
+      } catch (error) {
+        if (!(error instanceof ExtractError)) throw error;
+        // 最初の区切りが範囲外なら本当に最後のページを過ぎている（呼び出し側の終了の合図）。2つ目以降なら、このページの終わりに着いただけ。
+        if (isKind(error, 'pageOutOfRange')) {
+          if (chunk === 1) throw error;
+          break;
+        }
+        failedChunks++;
+        lastError = error;
+      }
+    }
+    if (failedChunks === chunksPerPage) throw lastError;
+    return {
+      items: items,
+      totalItems: totalItems,
+      totalPages: totalItems == null ? null : Math.ceil(totalItems / PER_PAGE),
+      nextLink: null,
+      failedChunks: failedChunks
+    };
+  }
+
+  async function fetchAllItems(apiBase, route, params, options) {
+    const itemsById = new Map();
+    const failedPages = [];
+    const partialPages = []; // 分けて取り直し、一部の区切りだけ失敗したページ
+    let totalItems = null;
+    let totalPages = null;
+    let consecutiveFailures = 0;
+    let stopReason = null;
+    let page = 1;
+    let lastFetchedPage = 0;
+    const reportProgress = () => {
+      if (options.onProgress) options.onProgress({ fetchedCount: itemsById.size, totalItems: totalItems, page: page, totalPages: totalPages });
+    };
+
+    try {
+      for (; page <= MAX_PAGES; page++) {
+        if (page > 1) await wait(REQUEST_INTERVAL_MS, options);
+        let pageResult;
+        try {
+          pageResult = await fetchPage(apiBase, route, params, page, options);
+        } catch (error) {
+          if (!(error instanceof ExtractError)) throw error;
+          if (isKind(error, 'pageOutOfRange')) break;
+          if (page === 1) throw error;
+          failedPages.push(page);
+          consecutiveFailures++;
+          reportProgress();
+          if (totalPages != null && page >= totalPages) break; // 最後のページで失敗した。存在しないページまでは取りに行かない
+          if (totalPages == null) { stopReason = STOP_REASON.UNKNOWN_TOTAL; break; }
+          if (consecutiveFailures >= MAX_CONSECUTIVE_FAILED_PAGES) { stopReason = STOP_REASON.TOO_MANY_FAILURES; break; }
+          continue;
+        }
+        consecutiveFailures = 0;
+        lastFetchedPage = page;
+        if (pageResult.failedChunks) partialPages.push(page);
+        if (pageResult.totalItems != null) totalItems = pageResult.totalItems;
+        if (pageResult.totalPages != null) totalPages = pageResult.totalPages;
+        const sizeBefore = itemsById.size;
+        pageResult.items.forEach((item) => { if (!itemsById.has(item.id)) itemsById.set(item.id, item); });
+        reportProgress();
+
+        const decision = nextPageDecision({
+          page: page,
+          totalPages: totalPages,
+          nextLink: pageResult.nextLink,
+          itemCount: pageResult.items.length,
+          addedCount: itemsById.size - sizeBefore
+        });
+        if (!decision.next) { stopReason = decision.stopReason; break; }
+      }
+      if (page > MAX_PAGES) stopReason = STOP_REASON.PAGE_LIMIT;
+    } catch (error) {
+      if (!isAbortError(error)) throw error;
+      stopReason = STOP_REASON.ABORTED;
+    }
+
+    return {
+      items: Array.from(itemsById.values()),
+      totalItems: totalItems,
+      totalPages: totalPages,
+      failedPages: failedPages,
+      partialPages: partialPages,
+      stopReason: stopReason,
+      lastAttemptedPage: Math.min(page, MAX_PAGES),
+      lastFetchedPage: lastFetchedPage
+    };
+  }
+
+  // ---- 10. カテゴリ・タグ名の解決 ----
+  // 全件ではなく、取得した投稿が実際に使っている id だけを include= で引く（タグが数千あるサイトで無駄に取らないため）。
+  // 名前を引けなかった id は id のまま CSV に出し、その件数を結果に出す。
+
+  async function resolveTermNames(apiBase, postType, items, options) {
+    const termNamesByField = {};
+    let unresolvedCount = 0;
+    for (const taxonomy of postType.termTaxonomies) {
+      const ids = Array.from(new Set(items.flatMap((item) => item[taxonomy.field] || [])));
+      const nameById = new Map();
+      for (let start = 0; start < ids.length; start += PER_PAGE) {
+        await wait(REQUEST_INTERVAL_MS, options);
+        const chunk = ids.slice(start, start + PER_PAGE);
+        const url = buildRestUrl(apiBase, taxonomy.route, { include: chunk.join(','), per_page: PER_PAGE, _fields: 'id,name' });
+        try {
+          const result = await requestJsonWithRetry(url, options);
+          if (Array.isArray(result.data)) result.data.forEach((term) => nameById.set(term.id, htmlToText(term.name)));
+        } catch (error) {
+          if (!(error instanceof ExtractError)) throw error;
+        }
+      }
+      unresolvedCount += ids.filter((id) => !nameById.has(id)).length;
+      termNamesByField[taxonomy.field] = nameById;
+    }
+    return { termNamesByField: termNamesByField, unresolvedCount: unresolvedCount };
+  }
+
+  // ---- 11. 出力（CSV / JSON） ----
+
+  // Excel で開いても文字化けしないよう BOM を付け、全セルを "" で囲む。数式として実行される先頭文字には ' を付ける。
+  function csvCell(value) {
+    let text = value == null ? '' : String(value);
+    if (CSV_FORMULA_PREFIX.test(text)) text = "'" + text;
+    return '"' + text.replace(/"/g, '""') + '"';
+  }
+
+  function buildCsv(postType, items, termNamesByField) {
+    const lines = [postType.columns.map((column) => csvCell(column.header)).join(',')];
+    items.forEach((item) => {
+      lines.push(postType.columns.map((column) => csvCell(column.value(item, termNamesByField))).join(','));
+    });
+    return new Blob([CSV_BOM + lines.join(CSV_NEWLINE) + CSV_NEWLINE], { type: 'text/csv;charset=utf-8' });
+  }
+
+  function withoutOmittedKeys(item) {
+    const copy = Object.assign({}, item);
+    JSON_OMITTED_KEYS.forEach((key) => delete copy[key]);
+    return copy;
+  }
+
+  // 全体を1本の文字列にすると数十 MB 級で詰まるため、1件ずつ文字列にして Blob の部品としてつなぐ。
+  function buildJson(items) {
+    const parts = ['['];
+    items.forEach((item, index) => {
+      parts.push((index === 0 ? '\n' : ',\n') + JSON.stringify(withoutOmittedKeys(item)));
+    });
+    parts.push(items.length ? '\n]\n' : ']\n');
+    return new Blob(parts, { type: 'application/json' });
+  }
+
+  // ---- 12. 抽出の実行（取得 → ファイル化をまとめる） ----
+  // 投稿タイプごとに「取得 → ファイル化」まで済ませてから次へ進む。取得した生データはファイル化したら手放し、メモリのピークを抑える。
+  // 中止されたら、完了済みの対象はそのまま、取得中の対象は途中までのファイル（_partial）にし、未着手の対象だけを中止扱いにする。
+  // 取れた分を捨てると、利用者が取り直すことになり、相手に二度負荷をかけるため。
+
+  async function runExtraction(request, options) {
+    const siteUrl = normalizeSiteUrl(request.siteUrl);
+    if (isBlockedAsMixedContent(request.pageProtocol, siteUrl)) throw new ExtractError('mixedContent');
+    const detected = await detectApiBase(siteUrl, options);
+    const results = [];
+
+    for (const postType of request.postTypes) {
+      const report = (state) => options.onTypeProgress(postType.typeKey, state);
+      if (options.signal && options.signal.aborted) {
+        results.push({ postType: postType, skippedByAbort: true, files: [] });
+        report({ phase: PHASE.ABORTED });
+        continue;
+      }
+      try {
+        const result = await extractPostType({ apiBase: detected.apiBase, siteUrl: siteUrl, postType: postType, mode: request.mode }, options, report);
+        results.push(result);
+        report({ phase: result.stopReason === STOP_REASON.ABORTED ? PHASE.ABORTED : PHASE.DONE, fetchedCount: result.fetchedCount, totalItems: result.totalItems });
+      } catch (error) {
+        if (isAbortError(error)) {
+          // extractPostType は中止を自分で処理するので、ここに来るのは想定外の経路。少なくとも「失敗」ではなく「中止」として扱う。
+          results.push({ postType: postType, skippedByAbort: true, files: [] });
+          report({ phase: PHASE.ABORTED });
+          continue;
+        }
+        // 想定外の例外でも、その対象だけの失敗にとどめ、完了済みの結果は残す。
+        const extractError = error instanceof ExtractError ? error : new ExtractError('unknown', errorMessageOf(error));
+        results.push({ postType: postType, error: extractError, files: [] });
+        report({ phase: PHASE.ERROR });
+      }
+    }
+    return { siteUrl: siteUrl, siteName: detected.siteName, results: results };
+  }
+
+  // 全件そろったと言えないもの（中止・失敗ページ・一部だけのページ・打ち切り）は、ファイル名に _partial を付けて完全なものと区別する。
+  function isIncomplete(fetchResult) {
+    return Boolean(fetchResult.stopReason) || fetchResult.failedPages.length > 0 || fetchResult.partialPages.length > 0;
+  }
+
+  // カテゴリ・タグ名の解決中に中止されたら、名前はあきらめて id のまま出す（取れた投稿は捨てない）。
+  async function resolveTermNamesUnlessAborted(target, items, options, report) {
+    const postType = target.postType;
+    const usedIdCount = postType.termTaxonomies.reduce((sum, taxonomy) => sum + new Set(items.flatMap((item) => item[taxonomy.field] || [])).size, 0);
+    const skipped = { termNamesByField: {}, unresolvedCount: usedIdCount, aborted: true };
+    if (!postType.termTaxonomies.length) return { termNamesByField: {}, unresolvedCount: 0, aborted: false };
+    if (options.signal && options.signal.aborted) return skipped;
+    report({ phase: PHASE.TERMS });
+    try {
+      return Object.assign(await resolveTermNames(target.apiBase, postType, items, options), { aborted: false });
+    } catch (error) {
+      if (isAbortError(error)) return skipped;
+      throw error;
+    }
+  }
+
+  async function extractPostType(target, options, report) {
+    const postType = target.postType;
+    report({ phase: PHASE.FETCHING });
+    const params = target.mode === MODE_FULL ? {} : { _fields: listFieldsOf(postType) };
+    const fetchResult = await fetchAllItems(target.apiBase, postType.route, params, Object.assign({}, options, {
+      onProgress: (progress) => report(Object.assign({ phase: PHASE.FETCHING }, progress))
+    }));
+    const terms = await resolveTermNamesUnlessAborted(target, fetchResult.items, options, report);
+    if (terms.aborted && !fetchResult.stopReason) fetchResult.stopReason = STOP_REASON.ABORTED;
+    const aborted = fetchResult.stopReason === STOP_REASON.ABORTED;
+    const partial = isIncomplete(fetchResult);
+    const files = [];
+    if (fetchResult.items.length || !aborted) {
+      files.push({ name: fileNameFor(target.siteUrl, postType.typeKey, 'csv', partial), blob: buildCsv(postType, fetchResult.items, terms.termNamesByField) });
+      if (target.mode === MODE_FULL) files.push({ name: fileNameFor(target.siteUrl, postType.typeKey, 'json', partial), blob: buildJson(fetchResult.items) });
+    }
+    const { items, ...fetchSummary } = fetchResult; // 生データはファイルにしたので結果には持たせない（メモリを手放す）
+    return Object.assign(fetchSummary, {
+      postType: postType,
+      fetchedCount: items.length,
+      unresolvedTermCount: terms.unresolvedCount,
+      files: files
+    });
+  }
+
+  // ---- 13. ブラウザへの保存（ダウンロード / フォルダ選択） ----
+
+  function downloadBlob(blob, fileName) {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = fileName;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_REVOKE_DELAY_MS);
+  }
+
+  function canSaveToFolder() {
+    return window.isSecureContext && typeof window.showDirectoryPicker === 'function';
+  }
+
+  async function fileExists(directory, name) {
+    try {
+      await directory.getFileHandle(name);
+      return true;
+    } catch (error) {
+      if (error && error.name === 'NotFoundError') return false;
+      throw error;
+    }
+  }
+
+  // SPEC §4 は複数ファイルの保存に File System Access API を主に使うとしている。ファイルごとにダイアログを出すと
+  // 本文込みで6回になるため、フォルダを1回選んでまとめて書き出す形にした。
+  // 同名ファイルがあれば confirmOverwrite(names) で確かめる（前回の完全な結果を、欠けた結果で黙って上書きしないため）。
+  // ユーザーのクリック操作の中で呼ぶこと（クリック以外から呼ぶとブラウザが拒否する）。キャンセルされたら false。
+  // progress.savedCount に書き終えたファイル数を入れる（途中で失敗したとき、どこまで保存できたかを伝えるため）。
+  async function saveFilesToFolder(files, confirmOverwrite, progress) {
+    let directory;
+    try {
+      directory = await window.showDirectoryPicker({ mode: 'readwrite' });
+    } catch (error) {
+      if (isAbortError(error)) return false;
+      throw error;
+    }
+    const existing = [];
+    for (const file of files) if (await fileExists(directory, file.name)) existing.push(file.name);
+    if (existing.length && !confirmOverwrite(existing)) return false;
+    for (const file of files) {
+      const handle = await directory.getFileHandle(file.name, { create: true });
+      const writable = await handle.createWritable();
+      try {
+        await writable.write(file.blob);
+        await writable.close();
+        progress.savedCount++;
+      } catch (error) {
+        await writable.abort().catch(() => {}); // 書きかけの一時ファイルを残さない。ここでの失敗は元のエラーを優先して握りつぶす
+        throw error;
+      }
+    }
+    return true;
+  }
+
+  // ---- 14. 画面 ----
+
+  function el(tag, attributes, children) {
+    const node = document.createElement(tag);
+    Object.keys(attributes || {}).forEach((key) => {
+      if (key === 'text') node.textContent = attributes[key];
+      else if (key === 'className') node.className = attributes[key];
+      else node.setAttribute(key, attributes[key]);
+    });
+    (children || []).forEach((child) => node.append(child));
+    return node;
+  }
+
+  const ui = {
+    form: document.getElementById('extract-form'),
+    langButton: document.getElementById('lang-button'),
+    noticeList: document.getElementById('notice-list'),
+    siteUrl: document.getElementById('site-url'),
+    typeChoices: document.getElementById('type-choices'),
+    modeChoices: document.getElementById('mode-choices'),
+    runButton: document.getElementById('run-button'),
+    abortButton: document.getElementById('abort-button'),
+    messagePanel: document.getElementById('message-panel'),
+    progressPanel: document.getElementById('progress-panel'),
+    progressRows: document.getElementById('progress-rows'),
+    resultPanel: document.getElementById('result-panel'),
+    summaryRows: document.getElementById('summary-rows'),
+    fileRows: document.getElementById('file-rows'),
+    saveFolderButton: document.getElementById('save-folder-button'),
+    downloadAllButton: document.getElementById('download-all-button'),
+    selftestPanel: document.getElementById('selftest-panel'),
+    selftestOutput: document.getElementById('selftest-output')
+  };
+
+  let currentController = null;
+  // いま画面に出している取得結果。新しい取得を始めるたびに作り直す（描画では書き換えない）。
+  let currentOutcome = null;
+  let currentFiles = [];
+  let resultGeneration = 0; // 「すべてダウンロード」の途中で新しい取得が始まったかを見分ける番号
+  let downloadingAll = false;
+  let savingToFolder = false;
+  // 言語を切り替えたときに描き直すため、いま出しているメッセージの描き方を覚えておく。
+  let rerenderMessagePanel = null;
+
+  function renderChoices() {
+    POST_TYPES.forEach((postType) => {
+      ui.typeChoices.append(el('label', { className: 'choice' }, [
+        el('input', { type: 'checkbox', name: 'type', value: postType.typeKey, checked: '' }),
+        el('span', { 'data-i18n': 'type.' + postType.typeKey })
+      ]));
+    });
+    const modeHint = ui.modeChoices.querySelector('.hint');
+    MODES.forEach((mode, index) => {
+      const input = el('input', { type: 'radio', name: 'mode', value: mode.value });
+      input.checked = index === 0; // 一覧のみが既定（SPEC §5-3）
+      ui.modeChoices.insertBefore(el('label', { className: 'choice' }, [input, el('span', { 'data-i18n': 'mode.' + mode.value })]), modeHint);
+    });
+  }
+
+  function renderNotice() {
+    ui.noticeList.replaceChildren(...t('notice.items').map((parts) => el('li', {}, parts.map((part) => (
+      typeof part === 'string' ? part : el('strong', { text: part.strong })
+    )))));
+  }
+
+  // 固定の文言（data-i18n）と、いま出ている動的な表示を、現在の言語で描き直す。
+  function applyLanguage() {
+    document.documentElement.lang = currentLanguage;
+    document.title = t('page.title');
+    document.querySelectorAll('[data-i18n]').forEach((node) => { node.textContent = t(node.getAttribute('data-i18n')); });
+    ui.langButton.lang = otherLanguage(currentLanguage);
+    renderNotice();
+    ui.progressRows.querySelectorAll('tr[data-phase]').forEach((row) => {
+      row.querySelector('.progress-status').textContent = t('phase.' + row.getAttribute('data-phase'));
+    });
+    if (currentOutcome) renderResults(currentOutcome);
+    if (rerenderMessagePanel) rerenderMessagePanel();
+  }
+
+  // 再読み込みや URL の共有でも同じ言語で開けるよう、?lang= も書き換える（file:// で書き換えられないブラウザでは諦める）。
+  function onToggleLanguage() {
+    currentLanguage = otherLanguage(currentLanguage);
+    applyLanguage();
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set('lang', currentLanguage);
+      history.replaceState(null, '', url.toString());
+    } catch (error) {
+      // 表示の切り替えはできているので、URL を書き換えられなくても続ける
+    }
+  }
+
+  function setVisible(element, visible) {
+    element.classList.toggle('is-hidden', !visible);
+  }
+
+  // メッセージ枠はエラーにもお知らせ（中止・保存完了など）にも使う。エラーのときだけ赤い見た目にする。
+  function showMessagePanel(render, isError) {
+    rerenderMessagePanel = render;
+    render();
+    ui.messagePanel.classList.toggle('error', Boolean(isError));
+    setVisible(ui.messagePanel, true);
+  }
+
+  function hideMessagePanel() {
+    rerenderMessagePanel = null;
+    setVisible(ui.messagePanel, false);
+  }
+
+  function errorTextOf(error) {
+    const kind = error instanceof ExtractError && !ERROR_KINDS[error.kind].internal ? error.kind : 'unknown';
+    return t('error.' + kind);
+  }
+
+  function showError(error, typeKey) {
+    showMessagePanel(() => {
+      const text = errorTextOf(error);
+      ui.messagePanel.replaceChildren(
+        el('h2', { text: (typeKey ? t('type.' + typeKey) + ': ' : '') + text.title }),
+        el('p', { text: t('error.causesHeading') }),
+        el('ul', {}, text.causes.map((cause) => el('li', { text: cause })))
+      );
+      const detail = error instanceof ExtractError ? error.detail : errorMessageOf(error);
+      if (detail) ui.messagePanel.append(el('p', { className: 'note', text: t('error.detail') + detail }));
+    }, true);
+  }
+
+  // key は MESSAGES のキー。言語を切り替えても同じメッセージを出し直せるよう、文ではなくキーと引数で受け取る。
+  function showMessage(key, ...args) {
+    showMessagePanel(() => ui.messagePanel.replaceChildren(el('h2', { text: t(key, ...args) })), false);
+  }
+
+  function renderProgressRows(postTypes) {
+    ui.progressRows.replaceChildren(...postTypes.map((postType) => el('tr', { 'data-type': postType.typeKey, 'data-phase': PHASE.WAITING }, [
+      el('td', { 'data-i18n': 'type.' + postType.typeKey }), // 文言は applyLanguage が入れる
+      el('td', { className: 'progress-status', text: t('phase.' + PHASE.WAITING) }),
+      el('td', { className: 'num progress-count', text: '-' }),
+      el('td', { className: 'num progress-page', text: '-' }),
+      el('td', {}, [el('progress', { max: '1', value: '0' })])
+    ])));
+    ui.progressRows.querySelectorAll('[data-i18n]').forEach((node) => { node.textContent = t(node.getAttribute('data-i18n')); });
+    setVisible(ui.progressPanel, true);
+  }
+
+  function updateProgressRow(typeKey, state) {
+    const row = ui.progressRows.querySelector('tr[data-type="' + typeKey + '"]');
+    if (!row) return;
+    row.setAttribute('data-phase', state.phase);
+    const status = row.querySelector('.progress-status');
+    status.textContent = t('phase.' + state.phase);
+    status.className = 'progress-status ' + (PHASE_STATUS_CLASS[state.phase] || '');
+    if (state.fetchedCount != null) {
+      row.querySelector('.progress-count').textContent = state.fetchedCount + ' / ' + (state.totalItems != null ? state.totalItems : '?');
+    }
+    if (state.page != null) {
+      row.querySelector('.progress-page').textContent = state.page + ' / ' + (state.totalPages != null ? state.totalPages : '?');
+    }
+    const bar = row.querySelector('progress');
+    if (state.phase === PHASE.DONE) {
+      bar.max = 1; bar.value = 1;
+    } else if (state.totalPages) {
+      bar.max = state.totalPages; bar.value = state.page;
+    }
+  }
+
+  // 検出で失敗・中止したときなど、取得に入らなかった行を最終状態にそろえる。
+  function finishUnsettledRows(phase) {
+    const selector = UNSETTLED_PHASES.map((unsettled) => 'tr[data-phase="' + unsettled + '"]').join(', ');
+    ui.progressRows.querySelectorAll(selector).forEach((row) => updateProgressRow(row.getAttribute('data-type'), { phase: phase }));
+  }
+
+  function stopReasonNote(result) {
+    switch (result.stopReason) {
+      case STOP_REASON.TOO_MANY_FAILURES:
+        return result.totalPages != null && result.lastAttemptedPage < result.totalPages
+          ? t('stop.tooManyFailuresRange', result.lastAttemptedPage + 1, result.totalPages)
+          : t('stop.tooManyFailures');
+      case STOP_REASON.PAGE_LIMIT:
+        return t('stop.pageLimit', MAX_PAGES);
+      case STOP_REASON.ABORTED:
+        return result.fetchedCount ? t('stop.aborted', result.lastFetchedPage) : t('stop.abortedNothing');
+      default:
+        return t('stop.' + result.stopReason);
+    }
+  }
+
+  function resultNote(result) {
+    if (result.skippedByAbort) return t('note.skippedByAbort');
+    if (result.error) return errorTextOf(result.error).title;
+    const notes = [];
+    if (result.stopReason) notes.push(stopReasonNote(result));
+    if (result.failedPages.length) notes.push(t('note.failedPages', result.failedPages.join(', '), PER_PAGE));
+    if (result.partialPages.length) notes.push(t('note.partialPages', result.partialPages.join(', '), FALLBACK_PER_PAGE));
+    if (result.unresolvedTermCount) notes.push(t('note.unresolvedTerms', result.unresolvedTermCount));
+    if (result.files.some((file) => file.name.includes(PARTIAL_FILE_SUFFIX + '.'))) notes.push(t('note.partialFile', PARTIAL_FILE_SUFFIX));
+    const complete = !result.failedPages.length && !result.partialPages.length && !result.stopReason;
+    if (result.totalItems != null && result.fetchedCount < result.totalItems && complete) notes.push(t('note.fewerThanTotal', result.totalItems - result.fetchedCount));
+    if (result.totalItems != null && result.fetchedCount > result.totalItems) notes.push(t('note.moreThanTotal'));
+    if (result.totalItems == null) notes.push(t('note.noTotal'));
+    return notes.join(t('note.separator'));
+  }
+
+  function summaryCells(result) {
+    if (result.error || result.skippedByAbort) return ['-', '-', '-'];
+    return [String(result.fetchedCount), result.totalItems == null ? '-' : String(result.totalItems), String(result.failedPages.length)];
+  }
+
+  // 描くだけ。状態（currentOutcome / currentFiles）は onSubmit が決める。
+  function renderResults(outcome) {
+    ui.summaryRows.replaceChildren(...outcome.results.map((result) => el('tr', {}, [
+      el('td', { text: t('type.' + result.postType.typeKey) }),
+      ...summaryCells(result).map((text) => el('td', { className: 'num', text: text })),
+      el('td', { className: 'note', text: resultNote(result) })
+    ])));
+
+    const files = outcome.results.flatMap((result) => result.files);
+    ui.fileRows.replaceChildren(...files.map((file) => el('tr', {}, [
+      el('td', { className: 'file-name', text: file.name }),
+      el('td', { className: 'num', text: formatBytes(file.blob.size) }),
+      el('td', {}, [el('button', { type: 'button', 'data-file': file.name, text: t('result.download') })])
+    ])));
+    updateSaveButtons();
+    setVisible(ui.saveFolderButton, canSaveToFolder());
+    setVisible(ui.resultPanel, true);
+  }
+
+  function updateSaveButtons() {
+    const hasFiles = currentFiles.length > 0;
+    ui.downloadAllButton.disabled = !hasFiles || downloadingAll;
+    ui.saveFolderButton.disabled = !hasFiles || savingToFolder;
+  }
+
+  function setCurrentOutcome(outcome) {
+    currentOutcome = outcome;
+    currentFiles = outcome ? outcome.results.flatMap((result) => result.files) : [];
+    resultGeneration++;
+  }
+
+  function selectedPostTypes() {
+    const checked = Array.from(ui.typeChoices.querySelectorAll('input[name="type"]:checked')).map((input) => input.value);
+    return POST_TYPES.filter((postType) => checked.includes(postType.typeKey));
+  }
+
+  function setRunning(running) {
+    ui.runButton.disabled = running;
+    ui.abortButton.disabled = !running;
+    ui.siteUrl.readOnly = running;
+  }
+
+  function wasAborted(outcome) {
+    return outcome.results.some((result) => result.skippedByAbort || result.stopReason === STOP_REASON.ABORTED);
+  }
+
+  async function onSubmit(event) {
+    event.preventDefault();
+    if (currentController) return;
+    const postTypes = selectedPostTypes();
+    hideMessagePanel();
+    setVisible(ui.resultPanel, false);
+    setCurrentOutcome(null);
+    if (!postTypes.length) { showMessage('msg.selectType'); return; }
+
+    const controller = new AbortController();
+    currentController = controller;
+    setRunning(true);
+    renderProgressRows(postTypes);
+    try {
+      const outcome = await runExtraction({
+        siteUrl: ui.siteUrl.value,
+        postTypes: postTypes,
+        mode: ui.form.querySelector('input[name="mode"]:checked').value,
+        pageProtocol: location.protocol
+      }, {
+        fetchImpl: window.fetch.bind(window),
+        signal: controller.signal,
+        onTypeProgress: updateProgressRow
+      });
+      setCurrentOutcome(outcome);
+      renderResults(outcome);
+      const failed = outcome.results.find((result) => result.error);
+      if (wasAborted(outcome)) showMessage('msg.abortedWithFiles', PARTIAL_FILE_SUFFIX);
+      else if (failed) showError(failed.error, failed.postType.typeKey);
+    } catch (error) {
+      if (isAbortError(error)) {
+        finishUnsettledRows(PHASE.ABORTED);
+        showMessage('msg.aborted');
+      } else {
+        finishUnsettledRows(PHASE.ERROR);
+        showError(error);
+      }
+    } finally {
+      currentController = null;
+      setRunning(false);
+    }
+  }
+
+  function onFileDownload(event) {
+    const button = event.target.closest('button[data-file]');
+    if (!button) return;
+    const file = currentFiles.find((candidate) => candidate.name === button.getAttribute('data-file'));
+    if (file) downloadBlob(file.blob, file.name);
+  }
+
+  async function onDownloadAll() {
+    // 途中で新しい取得が始まったら、古い結果のダウンロードはそこでやめる（言語の切り替えでは止めない）。
+    const generation = resultGeneration;
+    const files = currentFiles;
+    downloadingAll = true;
+    updateSaveButtons();
+    try {
+      for (const file of files) {
+        if (generation !== resultGeneration) return;
+        downloadBlob(file.blob, file.name);
+        await sleep(DOWNLOAD_ALL_INTERVAL_MS);
+      }
+    } finally {
+      downloadingAll = false;
+      updateSaveButtons();
+    }
+  }
+
+  async function onSaveToFolder() {
+    const confirmOverwrite = (names) => window.confirm(t('msg.confirmOverwrite', names));
+    const files = currentFiles;
+    const progress = { savedCount: 0 };
+    savingToFolder = true;
+    updateSaveButtons();
+    try {
+      if (await saveFilesToFolder(files, confirmOverwrite, progress)) showMessage('msg.savedToFolder', files.length);
+    } catch (error) {
+      showMessage('msg.saveFailed', errorMessageOf(error), progress.savedCount);
+    } finally {
+      savingToFolder = false;
+      updateSaveButtons();
+    }
+  }
+
+  // ---- 15. 自己テスト（?selftest） ----
+  // 通信と画面を使わない部分を、ブラウザ上で確かめる。結果は画面と body の data-selftest 属性（pass / fail）に出す。
+
+  async function runSelfTests() {
+    const results = [];
+    const test = async (name, body) => {
+      try { await body(); results.push('ok   ' + name); }
+      catch (error) { results.push('FAIL ' + name + ' — ' + errorMessageOf(error)); }
+    };
+    const equal = (actual, expected) => {
+      if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error('期待 ' + JSON.stringify(expected) + ' / 実際 ' + JSON.stringify(actual));
+    };
+    const throwsKind = (fn, kind) => {
+      try { fn(); } catch (error) { equal(error.kind, kind); return; }
+      throw new Error('例外が出なかった');
+    };
+    const rejectsKind = async (promiseFn, kind) => {
+      try { await promiseFn(); } catch (error) { equal(error.kind, kind); return; }
+      throw new Error('例外が出なかった');
+    };
+    const fakeResponse = (status, body, headers) => ({
+      ok: status >= 200 && status < 300,
+      status: status,
+      headers: new Headers(headers || {}),
+      text: async () => (typeof body === 'string' ? body : JSON.stringify(body))
+    });
+    // routes: [{ match(url), respond(url) }]。どれにも当たらなければ CORS 失敗と同じ TypeError。
+    const fakeFetch = (routes) => async (url) => {
+      for (const route of routes) if (route.match(url)) return route.respond(url);
+      throw new TypeError('Failed to fetch');
+    };
+    const respondAll = (respond) => fakeFetch([{ match: () => true, respond: respond }]);
+    const searchParamOf = (url, name) => Number(new URL(url).searchParams.get(name));
+    const isIndexRequest = (url) => new URL(url).pathname.endsWith('/wp-json/');
+    const totals = (total, pages) => ({ [HEADER_TOTAL]: String(total), [HEADER_TOTAL_PAGES]: String(pages) });
+    const TEST_BASE = { style: API_STYLE_PRETTY, root: 'https://e.com/wp-json/' };
+    const noWait = async () => {};
+    const fetchAll = (fetchImpl, extraOptions) => fetchAllItems(TEST_BASE, REST_NAMESPACE + '/posts', {}, Object.assign({ fetchImpl: fetchImpl, sleepImpl: noWait }, extraOptions));
+
+    await test('normalizeSiteUrl: スキーム補完と末尾スラッシュ', () => equal(normalizeSiteUrl(' example.com '), 'https://example.com/'));
+    await test('normalizeSiteUrl: サブディレクトリ・クエリ除去', () => equal(normalizeSiteUrl('https://wordpress.org/news?x=1#a'), 'https://wordpress.org/news/'));
+    await test('normalizeSiteUrl: /wp-json 以下を切り落とす', () => equal(normalizeSiteUrl('https://example.com/blog/wp-json/wp/v2/posts'), 'https://example.com/blog/'));
+    await test('normalizeSiteUrl: 空・不正スキームは invalidUrl', () => {
+      throwsKind(() => normalizeSiteUrl(''), 'invalidUrl');
+      throwsKind(() => normalizeSiteUrl('ftp://example.com'), 'invalidUrl');
+    });
+    await test('buildRestUrl: pretty', () => equal(
+      buildRestUrl({ style: API_STYLE_PRETTY, root: 'https://e.com/blog/wp-json/' }, 'wp/v2/posts', { page: 2 }),
+      'https://e.com/blog/wp-json/wp/v2/posts?page=2'));
+    await test('buildRestUrl: plain は rest_route にパラメータを足す', () => equal(
+      buildRestUrl({ style: API_STYLE_PLAIN, root: 'https://e.com/' }, 'wp/v2/posts', { page: 2, _fields: 'id,title' }),
+      'https://e.com/?rest_route=%2Fwp%2Fv2%2Fposts&page=2&_fields=id%2Ctitle'));
+    await test('buildRestUrl: plain のインデックス', () => equal(
+      buildRestUrl({ style: API_STYLE_PLAIN, root: 'https://e.com/' }, '', {}), 'https://e.com/?rest_route=%2F'));
+    await test('isBlockedAsMixedContent: https→http は遮断、localhost と file は通す', () => {
+      equal(isBlockedAsMixedContent('https:', 'http://e.com/'), true);
+      equal(isBlockedAsMixedContent('https:', 'http://localhost:8080/'), false);
+      equal(isBlockedAsMixedContent('file:', 'http://e.com/'), false);
+      equal(isBlockedAsMixedContent('https:', 'https://e.com/'), false);
+    });
+    await test('fileNameFor: ホスト名＋パス、途中までは _partial', () => {
+      equal(fileNameFor('https://wordpress.org/news/', 'posts', 'csv'), 'wordpress.org-news_posts.csv');
+      equal(fileNameFor('https://e.com/', 'media', 'json', true), 'e.com_media_partial.json');
+    });
+    await test('isKind: 未定義の種別名は例外で気づける', () => {
+      equal(isKind(new ExtractError('timeout'), 'timeout'), true);
+      try { isKind(new ExtractError('timeout'), 'timeuot'); throw new Error('例外が出なかった'); }
+      catch (error) { equal(error.message.startsWith('未定義のエラー種別'), true); }
+    });
+    await test('hasNextLink', () => {
+      equal(hasNextLink('<https://e.com/wp-json/wp/v2/posts?page=2>; rel="next"'), true);
+      equal(hasNextLink('<https://e.com/wp-json/wp/v2/posts?page=1>; rel="prev"'), false);
+      equal(hasNextLink(null), null);
+    });
+    await test('nextPageDecision: 総ページ数を最優先（途中の空ページで止まらない）', () => {
+      equal(nextPageDecision({ page: 1, totalPages: 18, nextLink: true, itemCount: 0, addedCount: 0 }), { next: true, stopReason: null });
+      equal(nextPageDecision({ page: 18, totalPages: 18, nextLink: null, itemCount: 79, addedCount: 79 }), { next: false, stopReason: null });
+      equal(nextPageDecision({ page: 3, totalPages: null, nextLink: false, itemCount: 100, addedCount: 100 }), { next: false, stopReason: null });
+      equal(nextPageDecision({ page: 3, totalPages: null, nextLink: null, itemCount: 100, addedCount: 100 }), { next: true, stopReason: null });
+      equal(nextPageDecision({ page: 3, totalPages: null, nextLink: null, itemCount: 100, addedCount: 0 }), { next: false, stopReason: STOP_REASON.NO_NEW_ITEMS });
+      equal(nextPageDecision({ page: 3, totalPages: null, nextLink: null, itemCount: 0, addedCount: 0 }), { next: false, stopReason: null });
+    });
+    await test('csvCell: 引用符・改行・数式対策', () => {
+      equal(csvCell('a"b'), '"a""b"');
+      equal(csvCell('1\n2'), '"1\n2"');
+      ['=SUM(A1)', '+1', '-50%', '@x', '\tx'].forEach((value) => equal(csvCell(value), '"\'' + value + '"'));
+      equal(csvCell(null), '""');
+      equal(csvCell(0), '"0"');
+    });
+    await test('htmlToText: 実体参照のデコードとタグ除去', () => {
+      equal(htmlToText('Hello &amp; &#8220;World&#8221;'), 'Hello & “World”');
+      equal(htmlToText('<p>a</p>\n<p>b <img src=x onerror=alert(1)></p>'), 'a b');
+    });
+    await test('termNames: 名前が無い id は id のまま', () => equal(termNames([1, 2], new Map([[1, 'News']])), 'News | 2'));
+    await test('listFieldsOf: 重複なし・本文を含まない', () => {
+      POST_TYPES.forEach((postType) => {
+        const fields = listFieldsOf(postType).split(',');
+        equal(fields.length, new Set(fields).size);
+        equal(fields.includes('content'), false);
+      });
+    });
+    await test('buildCsv: BOM・CRLF・カテゴリ名解決', async () => {
+      const blob = buildCsv(POST_TYPES[0], [{ id: 1, title: { rendered: 'A &amp; B' }, categories: [5], tags: [] }], { categories: new Map([[5, 'News']]), tags: new Map() });
+      equal(Array.from(new Uint8Array(await blob.slice(0, 3).arrayBuffer())), [0xEF, 0xBB, 0xBF]); // text() は BOM を落とすのでバイトで見る
+      const text = await blob.text();
+      equal(text.split('\r\n')[1].startsWith('"1","A & B","","","","","News",""'), true);
+    });
+    await test('buildJson: 空でも配列として読め、_links を外す', async () => {
+      equal(JSON.parse(await buildJson([]).text()), []);
+      equal(JSON.parse(await buildJson([{ id: 1, _links: { self: [] } }, { id: 2 }]).text()), [{ id: 1 }, { id: 2 }]);
+    });
+    await test('fetchAllItems: 途中の空ページを越えて最後まで取り、重複を除く', async () => {
+      const result = await fetchAll(respondAll((url) => {
+        const page = searchParamOf(url, 'page');
+        const data = page === 1 ? [{ id: 1 }, { id: 2 }] : page === 2 ? [] : [{ id: 2 }, { id: 3 }];
+        return fakeResponse(200, data, totals(5, 3));
+      }));
+      equal(result.items.map((item) => item.id), [1, 2, 3]);
+      equal(result.totalItems, 5);
+      equal(result.failedPages, []);
+    });
+    await test('fetchAllItems: 総数ヘッダーが無いときは Link の next で回す', async () => {
+      const result = await fetchAll(respondAll((url) => {
+        const page = searchParamOf(url, 'page');
+        return fakeResponse(200, [{ id: page }], { Link: page < 2 ? '<x>; rel="next"' : '<x>; rel="prev"' });
+      }));
+      equal(result.items.map((item) => item.id), [1, 2]);
+      equal(result.totalItems, null);
+    });
+    await test('fetchAllItems: 範囲外ページの 400 で止まる', async () => {
+      const result = await fetchAll(respondAll((url) => (searchParamOf(url, 'page') === 1
+        ? fakeResponse(200, [{ id: 1 }])
+        : fakeResponse(400, { code: 'rest_post_invalid_page_number' }))));
+      equal(result.items.length, 1);
+    });
+    await test('fetchAllItems: ページ番号を無視して同じ内容を返すサーバーでも止まる', async () => {
+      const result = await fetchAll(respondAll(() => fakeResponse(200, [{ id: 1 }])));
+      equal(result.items.length, 1);
+      equal(result.stopReason, STOP_REASON.NO_NEW_ITEMS);
+    });
+    await test('fetchAllItems: 途中ページの失敗は記録して続ける（非配列応答も）', async () => {
+      const result = await fetchAll(respondAll((url) => {
+        const page = searchParamOf(url, 'page');
+        return page === 2 ? fakeResponse(200, { unexpected: true }, totals(3, 3)) : fakeResponse(200, [{ id: page }], totals(3, 3));
+      }));
+      equal(result.items.map((item) => item.id), [1, 3]);
+      equal(result.failedPages, [2]);
+      equal(result.stopReason, null);
+    });
+    await test('fetchAllItems: 総ページ数不明で失敗したら以降は取らない', async () => {
+      const result = await fetchAll(respondAll((url) => (searchParamOf(url, 'page') === 1
+        ? fakeResponse(200, [{ id: 1 }])
+        : fakeResponse(404, { code: 'rest_no_route' }))));
+      equal(result.failedPages, [2]);
+      equal(result.stopReason, STOP_REASON.UNKNOWN_TOTAL);
+    });
+    await test('fetchAllItems: 連続で失敗したら打ち切る', async () => {
+      let calls = 0;
+      const result = await fetchAll(respondAll((url) => {
+        calls++;
+        return searchParamOf(url, 'page') === 1 ? fakeResponse(200, [{ id: 1 }], totals(1000, 10)) : fakeResponse(403, { code: 'forbidden' });
+      }));
+      equal(result.failedPages, [2, 3, 4]);
+      equal(result.stopReason, STOP_REASON.TOO_MANY_FAILURES);
+      equal(result.lastAttemptedPage, 4);
+      equal(calls, 4);
+    });
+    await test('fetchAllItems: 最後のページで失敗しても存在しないページは取りに行かない', async () => {
+      const result = await fetchAll(respondAll((url) => (searchParamOf(url, 'page') < 3
+        ? fakeResponse(200, [{ id: searchParamOf(url, 'page') }], totals(201, 3))
+        : fakeResponse(403, { code: 'forbidden' }))));
+      equal(result.failedPages, [3]);
+      equal(result.stopReason, null);
+    });
+    await test('fetchAllItems: 5xx が続くページは小さく分けて取り直す（2ページ目は 20件の 6〜10ページ目）', async () => {
+      const chunkPages = [];
+      const result = await fetchAll(respondAll((url) => {
+        const page = searchParamOf(url, 'page');
+        if (searchParamOf(url, 'per_page') === PER_PAGE) return page === 1 ? fakeResponse(200, [{ id: 0 }], totals(200, 2)) : fakeResponse(503, 'busy');
+        chunkPages.push(page);
+        return fakeResponse(200, [{ id: page }], totals(200, 10));
+      }));
+      equal(chunkPages, [6, 7, 8, 9, 10]);
+      equal(result.items.map((item) => item.id), [0, 6, 7, 8, 9, 10]);
+      equal(result.totalPages, 2);
+      equal(result.failedPages, []);
+    });
+    await test('fetchAllItems: 分けて取り直すとき、一部の区切りだけ失敗しても取れた分は残す', async () => {
+      const result = await fetchAll(respondAll((url) => {
+        const page = searchParamOf(url, 'page');
+        if (searchParamOf(url, 'per_page') === PER_PAGE) return fakeResponse(503, 'busy');
+        return page === 3 ? fakeResponse(503, 'busy') : fakeResponse(200, [{ id: page }], totals(100, 5));
+      }));
+      equal(result.items.map((item) => item.id), [1, 2, 4, 5]);
+      equal(result.partialPages, [1]);
+    });
+    await test('fetchAllItems: 分けて取り直すとき、2つ目以降の範囲外はそのページの終わり', async () => {
+      const result = await fetchAll(respondAll((url) => {
+        const page = searchParamOf(url, 'page');
+        if (searchParamOf(url, 'per_page') === PER_PAGE) return fakeResponse(503, 'busy');
+        return page <= 2 ? fakeResponse(200, [{ id: page }], totals(30, 2)) : fakeResponse(400, { code: 'rest_post_invalid_page_number' });
+      }));
+      equal(result.items.map((item) => item.id), [1, 2]);
+      equal(result.partialPages, []);
+      equal(result.totalPages, 1);
+    });
+    await test('fetchAllItems: 通信/CORS エラーは分けて取り直さない', async () => {
+      const perPages = [];
+      const result = await fetchAll(async (url) => {
+        perPages.push(searchParamOf(url, 'per_page'));
+        if (searchParamOf(url, 'page') === 1) return fakeResponse(200, [{ id: 1 }], totals(200, 2));
+        throw new TypeError('Failed to fetch');
+      });
+      equal(perPages.includes(FALLBACK_PER_PAGE), false);
+      equal(result.failedPages, [2]);
+    });
+    await test('requestJsonWithRetry: 一時的な 503 は再試行で通る', async () => {
+      let calls = 0;
+      const result = await requestJsonWithRetry('https://e.com/x', {
+        sleepImpl: noWait,
+        fetchImpl: respondAll(() => (++calls < 3 ? fakeResponse(503, 'busy') : fakeResponse(200, [1])))
+      });
+      equal(result.data, [1]);
+      equal(calls, 3);
+    });
+    await test('fetchAllItems: 中止されたら取れた分を返す', async () => {
+      const controller = new AbortController();
+      const result = await fetchAll(respondAll((url) => {
+        if (searchParamOf(url, 'page') === 2) controller.abort();
+        return fakeResponse(200, [{ id: searchParamOf(url, 'page') }], totals(300, 3));
+      }), { signal: controller.signal, sleepImpl: sleep });
+      equal(result.items.map((item) => item.id), [1, 2]);
+      equal(result.stopReason, STOP_REASON.ABORTED);
+      equal(result.lastFetchedPage, 2);
+    });
+    await test('resolveTermNames: 引けなかった id を数える', async () => {
+      const terms = await resolveTermNames(TEST_BASE, POST_TYPES[0], [{ categories: [1, 2], tags: [9] }], {
+        sleepImpl: noWait,
+        fetchImpl: respondAll((url) => (url.includes('/categories') ? fakeResponse(200, [{ id: 1, name: 'News' }]) : fakeResponse(403, {})))
+      });
+      equal(terms.termNamesByField.categories.get(1), 'News');
+      equal(terms.unresolvedCount, 2);
+    });
+    await test('runExtraction: カテゴリ・タグ名の取得中に中止しても、取れた投稿は _partial で残す', async () => {
+      const controller = new AbortController();
+      const outcome = await runExtraction({ siteUrl: 'https://e.com/', postTypes: [POST_TYPES[0]], mode: MODE_LIST, pageProtocol: 'file:' }, {
+        signal: controller.signal,
+        sleepImpl: sleep,
+        onTypeProgress: () => {},
+        fetchImpl: respondAll((url) => {
+          if (isIndexRequest(url)) return fakeResponse(200, { name: 'S', namespaces: [REST_NAMESPACE] });
+          if (url.includes('/categories')) { controller.abort(); throw new DOMException('Aborted', 'AbortError'); } // 通信中の中止
+          return fakeResponse(200, [{ id: 1, categories: [7], tags: [] }], totals(1, 1));
+        })
+      });
+      const result = outcome.results[0];
+      equal(result.error, undefined);
+      equal(result.stopReason, STOP_REASON.ABORTED);
+      equal(result.unresolvedTermCount, 1);
+      equal(result.files.map((file) => file.name), ['e.com_posts_partial.csv']);
+    });
+    await test('extractPostType: 失敗ページがあれば中止でなくても _partial', async () => {
+      const outcome = await runExtraction({ siteUrl: 'https://e.com/', postTypes: [POST_TYPES[1]], mode: MODE_LIST, pageProtocol: 'file:' }, {
+        sleepImpl: noWait,
+        onTypeProgress: () => {},
+        fetchImpl: respondAll((url) => {
+          if (isIndexRequest(url)) return fakeResponse(200, { name: 'S', namespaces: [REST_NAMESPACE] });
+          return searchParamOf(url, 'page') === 2 ? fakeResponse(403, {}) : fakeResponse(200, [{ id: searchParamOf(url, 'page') }], totals(201, 3));
+        })
+      });
+      equal(outcome.results[0].failedPages, [2]);
+      equal(outcome.results[0].files.map((file) => file.name), ['e.com_pages_partial.csv']);
+    });
+    await test('runExtraction: 中止時は完了済みを残し、途中は _partial、未着手は中止', async () => {
+      const controller = new AbortController();
+      const phases = {};
+      const outcome = await runExtraction({ siteUrl: 'https://e.com/', postTypes: POST_TYPES, mode: MODE_LIST, pageProtocol: 'file:' }, {
+        signal: controller.signal,
+        sleepImpl: sleep,
+        onTypeProgress: (typeKey, state) => { phases[typeKey] = state.phase; },
+        fetchImpl: respondAll((url) => {
+          if (isIndexRequest(url)) return fakeResponse(200, { name: 'S', namespaces: [REST_NAMESPACE] });
+          const page = searchParamOf(url, 'page');
+          if (url.includes('/pages') && page === 2) controller.abort();
+          return fakeResponse(200, [{ id: page }], totals(300, 3));
+        })
+      });
+      equal(phases, { posts: PHASE.DONE, pages: PHASE.ABORTED, media: PHASE.ABORTED });
+      equal(outcome.results.map((result) => result.files.map((file) => file.name)), [['e.com_posts.csv'], ['e.com_pages_partial.csv'], []]);
+      equal(wasAborted(outcome), true);
+    });
+    await test('runExtraction: 想定外の例外はその対象だけの失敗にする', async () => {
+      const outcome = await runExtraction({ siteUrl: 'https://e.com/', postTypes: [POST_TYPES[1], POST_TYPES[2]], mode: MODE_LIST, pageProtocol: 'file:' }, {
+        sleepImpl: noWait,
+        onTypeProgress: () => {},
+        fetchImpl: respondAll((url) => {
+          if (isIndexRequest(url)) return fakeResponse(200, { name: 'S', namespaces: [REST_NAMESPACE] });
+          return fakeResponse(200, url.includes('/pages') ? [null] : [{ id: 1 }], totals(1, 1)); // null の要素で item.id が TypeError
+        })
+      });
+      equal(outcome.results[0].error.kind, 'unknown');
+      equal(outcome.results[1].fetchedCount, 1);
+    });
+    await test('detectApiBase: pretty が 404 なら plain を採用', async () => {
+      const detected = await detectApiBase('https://e.com/', { fetchImpl: fakeFetch([
+        { match: (url) => url.includes('/wp-json/'), respond: () => fakeResponse(404, '<html>') },
+        { match: (url) => url.includes('rest_route'), respond: () => fakeResponse(200, { name: 'S', namespaces: [REST_NAMESPACE] }) }
+      ]) });
+      equal(detected.apiBase.style, API_STYLE_PLAIN);
+    });
+    await test('detectApiBase: 401 は accessDenied', () => rejectsKind(
+      () => detectApiBase('https://e.com/', { fetchImpl: respondAll(() => fakeResponse(401, { code: 'rest_cannot_access' })) }), 'accessDenied'));
+    await test('detectApiBase: HTML しか返らないサイトは notWordPress', () => rejectsKind(
+      () => detectApiBase('https://e.com/', { fetchImpl: fakeFetch([
+        { match: (url) => url.includes('/wp-json/'), respond: () => { throw new TypeError('Failed to fetch'); } },
+        { match: () => true, respond: () => fakeResponse(200, '<!doctype html><title>x</title>') }
+      ]) }), 'notWordPress'));
+    await test('detectApiBase: 5xx は通信エラーより優先して出す', () => rejectsKind(
+      () => detectApiBase('https://e.com/', { fetchImpl: fakeFetch([
+        { match: (url) => url.includes('/wp-json/'), respond: () => fakeResponse(503, { code: 'down' }) }
+      ]) }), 'serverError'));
+    await test('detectApiBase: 両方 TypeError なら networkOrCors', () => rejectsKind(
+      () => detectApiBase('https://e.com/', { fetchImpl: fakeFetch([]) }), 'networkOrCors'));
+
+    await test('MESSAGES: 日英でキーと値の種類がそろっている', () => {
+      const shape = (language) => Object.keys(MESSAGES[language]).sort().map((key) => key + ':' + typeof MESSAGES[language][key] + (Array.isArray(MESSAGES[language][key]) ? MESSAGES[language][key].length : ''));
+      equal(shape('en'), shape('ja'));
+    });
+    await test('MESSAGES: 画面に出るエラー種別・投稿タイプ・状態・止めた理由の文言がそろっている', () => {
+      LANGUAGES.forEach((language) => {
+        const keys = [
+          ...Object.keys(ERROR_KINDS).filter((kind) => !ERROR_KINDS[kind].internal).map((kind) => 'error.' + kind),
+          ...POST_TYPES.map((postType) => 'type.' + postType.typeKey),
+          ...MODES.map((mode) => 'mode.' + mode.value),
+          ...Object.values(PHASE).map((phase) => 'phase.' + phase),
+          ...Object.values(STOP_REASON).map((reason) => 'stop.' + reason)
+        ];
+        equal(keys.filter((key) => MESSAGES[language][key] === undefined), []);
+      });
+    });
+    await test('initialLanguage: ?lang を優先し、無ければブラウザの言語', () => {
+      equal(initialLanguage('?lang=en', ['ja-JP']), 'en');
+      equal(initialLanguage('?lang=xx', ['ja-JP']), 'ja');
+      equal(initialLanguage('', ['en-US']), 'en');
+      equal(initialLanguage('', ['en-US', 'ja']), 'ja');
+    });
+
+    const failed = results.filter((line) => line.startsWith('FAIL')).length;
+    ui.selftestOutput.textContent = results.join('\n') + '\n\n' + (failed ? failed + ' 件失敗' : '全 ' + results.length + ' 件成功');
+    document.body.setAttribute('data-selftest', failed ? 'fail' : 'pass');
+    setVisible(ui.selftestPanel, true);
+  }
+
+  // ---- 16. 起動 ----
+
+  currentLanguage = initialLanguage(location.search, navigator.languages || [navigator.language]);
+  renderChoices();
+  applyLanguage();
+  ui.langButton.addEventListener('click', onToggleLanguage);
+  ui.form.addEventListener('submit', onSubmit);
+  ui.abortButton.addEventListener('click', () => { if (currentController) currentController.abort(); });
+  ui.fileRows.addEventListener('click', onFileDownload);
+  ui.downloadAllButton.addEventListener('click', onDownloadAll);
+  ui.saveFolderButton.addEventListener('click', onSaveToFolder);
+  if (new URLSearchParams(location.search).has('selftest')) runSelfTests();
+})();
+</script>
+</body>
+</html>
